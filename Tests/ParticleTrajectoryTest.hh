@@ -271,13 +271,14 @@ int ParticleTrajectoryTest(int argc, char **argv) {
   KinKal::Surface const& csurf = static_cast<KinKal::Surface const&>(cyl);
   auto kc2_inter = intersect(ptraj,csurf, ptraj.range(), 1.0e-8);
   std::cout << "KinematicLine Surface (Cylinder) " << kc2_inter << std::endl;
-  // the plane covariance is only projected on request, using the piece at the final intersection
+  // intersect never fills the plane covariance; it is projected on request with the piece at the intersection
   if(kc_inter.hascov_ || kc2_inter.hascov_){
-    std::cout << "Plane covariance filled without request" << std::endl;
+    std::cout << "Plane covariance filled by intersect" << std::endl;
     return -2;
   }
   if(kc_inter.good()){
-    auto kc3_inter = intersect(ptraj,csurf, ptraj.range(), 1.0e-8,TimeDir::forwards,true);
+    auto kc3_inter = kc_inter;
+    fillPlaneCovariance(ptraj.nearestPiece(kc3_inter.time_),csurf,kc3_inter,1.0e-8);
     Plane tplane(kc3_inter.norm_,kc3_inter.udir_,kc3_inter.pos_);
     auto tcov = ptraj.nearestPiece(kc3_inter.time_).planeCovariance(kc3_inter.time_,tplane,1.0e-10);
     if(!kc3_inter.hascov_ || kc3_inter.time_ != kc_inter.time_ || kc3_inter.pcov_ != tcov){

@@ -9,16 +9,16 @@
 #include "KinKal/Geometry/Intersect.hh"
 namespace KinKal {
   // find intersection by stepping over pieces. This works when the pieces have small curvature.
-  // If pcov is true the projected spatial covariance is filled, using the piece containing the final intersection only
+  // The projected spatial covariance is not filled: call fillPlaneCovariance with the piece containing the intersection if it is needed.
   // oob is passed to the piece intersection (see Intersect.hh). When the range spans several pieces only good (in-bounds) crossings are returned
-  template <class KTRAJ, class SURF> Intersection intersect(ParticleTrajectory<KTRAJ> const& ptraj, SURF const& surf, TimeRange trange, double tol,TimeDir tdir = TimeDir::forwards, bool pcov=false, bool oob=false) {
+  template <class KTRAJ, class SURF> Intersection intersect(ParticleTrajectory<KTRAJ> const& ptraj, SURF const& surf, TimeRange trange, double tol,TimeDir tdir = TimeDir::forwards, bool oob=false) {
     Intersection retval;
     double tstart = (tdir == TimeDir::forwards) ? trange.begin() : trange.end();
     double tend = (tdir == TimeDir::forwards) ? trange.end() : trange.begin();
     size_t istart = ptraj.nearestIndex(tstart);
     size_t iend = ptraj.nearestIndex(tend);
     if(istart == iend){
-      retval = intersect(ptraj.piece(istart),surf,trange,tol,tdir,pcov,oob);
+      retval = intersect(ptraj.piece(istart),surf,trange,tol,tdir,oob);
     } else {
       int istep = (tdir == TimeDir::forwards) ? 1 : -1;
       do {
@@ -45,10 +45,9 @@ namespace KinKal {
           // try to intersect. use a temporary
           auto srange = ttraj->range();
           if(srange.restrict(trange)){
-            auto tinter = intersect(*ttraj,surf,srange,tol,tdir,false,oob);
+            auto tinter = intersect(*ttraj,surf,srange,tol,tdir,oob);
             if(tinter.good()){
               retval = tinter;
-              if(pcov)fillPlaneCovariance(*ttraj,surf,retval,tol);
               break;
             }
           }

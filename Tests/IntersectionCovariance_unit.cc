@@ -173,7 +173,10 @@ int main(int argc, char** argv) {
   KinematicLine kline(pos,mom,-1,bnom,trange);
   setCovariance(kline,{0.1,0.002,0.1,0.002,0.005,0.05}); // d0, phi0, z0, theta, t0, mom
 
-  auto inter = [&](auto const& ktraj, auto const& surf, TimeRange const& range, bool pcov) { return intersect(ktraj,surf,range,tol,TimeDir::forwards,pcov); };
+  auto inter = [&](auto const& ktraj, auto const& surf, TimeRange const& range, bool pcov) {
+    auto retval = intersect(ktraj,surf,range,tol,TimeDir::forwards);
+    if(pcov && retval.onsurface_)fillPlaneCovariance(ktraj,surf,retval,tol);
+    return retval; };
 
   int status(0);
   status |= testCovariance("LoopHelix Plane",lhelix,plane,trange,inter,true,ntoy,seed,verbose);

@@ -21,7 +21,7 @@ namespace KinKal {
     VEC3 udir_; // local plane U direction
     VEC3 vdir_; // local plane V direction
     // projected spatial covariance of the trajectory at the intersection onto the local plane, in UV coordinates.
-    // This is only computed on request (the pcov argument of intersect), and is then filled for onsurface intersections (in bounds or not)
+    // This is only computed on request (by calling fillPlaneCovariance), and is then filled for onsurface intersections (in bounds or not)
     // as long as the trajectory isn't parallel to the plane. hascov_ records if it was filled; otherwise it is 0.
     PMAT pcov_;
     // approximate (~1%) fraction of the 2D Gaussian described by pcov_ that lies within the surface boundaries.  For curved surfaces

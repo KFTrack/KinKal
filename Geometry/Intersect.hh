@@ -114,7 +114,7 @@ namespace KinKal {
   // The projection (see KTRAJ::planeCovariance) is along the trajectory direction, so it describes the covariance of where the trajectory crosses the plane.
   // If the trajectory is (nearly) parallel to the plane (|cos| of the angle between the trajectory direction and the plane normal below dirtol)
   // the projection is singular: the covariance is left 0 and hascov_ false.
-  // This is optional as the projection is relatively expensive; intersect calls it only on request (pcov argument), and only on the final intersection.
+  // This is optional as the projection is relatively expensive; intersect never calls it: callers that need it call it on the final intersection.
   // Only the position, time, and onsurface_ (and inbounds_, used if the covariance is degenerate) of the intersection are used as input:
   // the local frame (norm_, udir_, vdir_) is (re)filled here from the surface tangent plane at the intersection position, so this can
   // also be called on intersections constructed outside of the intersect functions.
@@ -397,44 +397,38 @@ namespace KinKal {
   }
   //
   // Tie intersect to the explicit helix implementations.
-  // If pcov is true, the projected spatial covariance is filled in the returned intersection (see fillPlaneCovariance)
+  // The projected spatial covariance is not filled: call fillPlaneCovariance on the result if it is needed.
   // If oob is true, a cylinder or frustrum search that finds no in-bounds crossing returns the first out-of-bounds crossing (see hbIntersect).
   // Plane and KinematicLine intersections return the first crossing regardless of bounds, so oob has no effect on them.
   //
-  Intersection intersect( LoopHelix const& lhelix, KinKal::Cylinder const& cyl, TimeRange trange ,double tol,TimeDir tdir = TimeDir::forwards, bool pcov=false, bool oob=false) {
+  Intersection intersect( LoopHelix const& lhelix, KinKal::Cylinder const& cyl, TimeRange trange ,double tol,TimeDir tdir = TimeDir::forwards, bool oob=false) {
     auto retval = hcIntersect(lhelix,cyl,trange,tol,tdir,oob);
-    if(pcov)fillPlaneCovariance(lhelix,cyl,retval,tol);
     return retval;
   }
-  Intersection intersect( CentralHelix const& chelix, KinKal::Cylinder const& cyl, TimeRange trange ,double tol,TimeDir tdir = TimeDir::forwards, bool pcov=false, bool oob=false) {
+  Intersection intersect( CentralHelix const& chelix, KinKal::Cylinder const& cyl, TimeRange trange ,double tol,TimeDir tdir = TimeDir::forwards, bool oob=false) {
     auto retval = hcIntersect(chelix,cyl,trange,tol,tdir,oob);
-    if(pcov)fillPlaneCovariance(chelix,cyl,retval,tol);
     return retval;
   }
-  Intersection intersect( LoopHelix const& lhelix, KinKal::Plane const& plane, TimeRange trange ,double tol,TimeDir tdir = TimeDir::forwards, bool pcov=false, bool /*oob*/=false) {
+  Intersection intersect( LoopHelix const& lhelix, KinKal::Plane const& plane, TimeRange trange ,double tol,TimeDir tdir = TimeDir::forwards, bool /*oob*/=false) {
     auto retval = hpIntersect(lhelix,plane,trange,tol,tdir);
-    if(pcov)fillPlaneCovariance(lhelix,plane,retval,tol);
     return retval;
   }
-  Intersection intersect( CentralHelix const& chelix, KinKal::Plane const& plane, TimeRange trange ,double tol,TimeDir tdir = TimeDir::forwards, bool pcov=false, bool /*oob*/=false) {
+  Intersection intersect( CentralHelix const& chelix, KinKal::Plane const& plane, TimeRange trange ,double tol,TimeDir tdir = TimeDir::forwards, bool /*oob*/=false) {
     auto retval = hpIntersect(chelix,plane,trange,tol,tdir);
-    if(pcov)fillPlaneCovariance(chelix,plane,retval,tol);
     return retval;
   }
-  Intersection intersect( LoopHelix const& lhelix, KinKal::Frustrum const& fru, TimeRange trange ,double tol,TimeDir tdir = TimeDir::forwards, bool pcov=false, bool oob=false) {
+  Intersection intersect( LoopHelix const& lhelix, KinKal::Frustrum const& fru, TimeRange trange ,double tol,TimeDir tdir = TimeDir::forwards, bool oob=false) {
     auto retval = hfIntersect(lhelix,fru,trange,tol,tdir,oob);
-    if(pcov)fillPlaneCovariance(lhelix,fru,retval,tol);
     return retval;
   }
-  Intersection intersect( CentralHelix const& chelix, KinKal::Frustrum const& fru, TimeRange trange ,double tol,TimeDir tdir = TimeDir::forwards, bool pcov=false, bool oob=false) {
+  Intersection intersect( CentralHelix const& chelix, KinKal::Frustrum const& fru, TimeRange trange ,double tol,TimeDir tdir = TimeDir::forwards, bool oob=false) {
     auto retval = hfIntersect(chelix,fru,trange,tol,tdir,oob);
-    if(pcov)fillPlaneCovariance(chelix,fru,retval,tol);
     return retval;
   }
   //
   // Line trajectory with generic surfaces; no specialization needed since all surfaces provide a ray intersection implementation
   //
-  Intersection intersect(KinKal::KinematicLine const& kkline, KinKal::Surface const& surf, TimeRange trange,double tol,TimeDir tdir = TimeDir::forwards, bool pcov=false, bool /*oob*/=false) {
+  Intersection intersect(KinKal::KinematicLine const& kkline, KinKal::Surface const& surf, TimeRange trange,double tol,TimeDir tdir = TimeDir::forwards, bool /*oob*/=false) {
     Intersection retval;
     auto tstart = tdir == TimeDir::forwards ? trange.begin() : trange.end();
     auto pos = kkline.position3(tstart);
@@ -450,7 +444,6 @@ namespace KinKal {
       retval.time_ = tstart + dist*timeDirSign(tdir)/kkline.speed(tstart);
       retval.pdir_ = kkline.direction(retval.time_);
       fillPlaneFrame(surf,retval);
-      if(pcov)fillPlaneCovariance(kkline,surf,retval,tol);
     }
     // check the final time to be in range;
     retval.inrange_ = trange.inRange(retval.time_);
@@ -458,25 +451,25 @@ namespace KinKal {
   }
   // generic surface intersection cast down till we find something that works.  This will only be used for helices, as KinematicLine
   // is already complete
-  template <class KTRAJ> Intersection hsIntersect(KTRAJ const& ktraj, Surface const& surf,TimeRange trange, double tol,TimeDir tdir = TimeDir::forwards, bool pcov=false, bool oob=false) {
+  template <class KTRAJ> Intersection hsIntersect(KTRAJ const& ktraj, Surface const& surf,TimeRange trange, double tol,TimeDir tdir = TimeDir::forwards, bool oob=false) {
     // use pointers to cast to avoid avoid a throw
     const Surface* surfp = &surf;
     // go through the possibilities: I don't know of anything more elegant
     auto plane = dynamic_cast<const Plane*>(surfp);
-    if(plane)return intersect(ktraj,*plane,trange,tol,tdir,pcov,oob);
+    if(plane)return intersect(ktraj,*plane,trange,tol,tdir,oob);
     auto cyl = dynamic_cast<const Cylinder*>(surfp);
-    if(cyl)return intersect(ktraj,*cyl,trange,tol,tdir,pcov,oob);
+    if(cyl)return intersect(ktraj,*cyl,trange,tol,tdir,oob);
     auto fru = dynamic_cast<const Frustrum*>(surfp);
-    if(fru)return intersect(ktraj,*fru,trange,tol,tdir,pcov,oob);
+    if(fru)return intersect(ktraj,*fru,trange,tol,tdir,oob);
     // unknown surface subclass; return failure
     return Intersection();
   }
   // now provide the explicit generic interface
-  Intersection intersect( LoopHelix const& ploophelix, KinKal::Surface const& surf, TimeRange trange ,double tol,TimeDir tdir = TimeDir::forwards, bool pcov=false, bool oob=false) {
-    return hsIntersect(ploophelix,surf,trange,tol,tdir,pcov,oob);
+  Intersection intersect( LoopHelix const& ploophelix, KinKal::Surface const& surf, TimeRange trange ,double tol,TimeDir tdir = TimeDir::forwards, bool oob=false) {
+    return hsIntersect(ploophelix,surf,trange,tol,tdir,oob);
   }
-  Intersection intersect( CentralHelix const& pcentralhelix, KinKal::Surface const& surf, TimeRange trange ,double tol,TimeDir tdir = TimeDir::forwards, bool pcov=false, bool oob=false) {
-    return hsIntersect(pcentralhelix,surf,trange,tol,tdir,pcov,oob);
+  Intersection intersect( CentralHelix const& pcentralhelix, KinKal::Surface const& surf, TimeRange trange ,double tol,TimeDir tdir = TimeDir::forwards, bool oob=false) {
+    return hsIntersect(pcentralhelix,surf,trange,tol,tdir,oob);
   }
 
 }

@@ -51,7 +51,8 @@ static const double toytol(0.015); // tolerance on the toy MC comparison: target
 // Out-of-bounds crossings are requested (oob=true), so that crossings just past a cylinder or frustrum end are reported and counted.
 template <class KTRAJ, class SURF> int testBounds(std::string const& name, KTRAJ const& ktraj, SURF const& surf,
     TimeRange const& trange, double expect, unsigned ntoy, unsigned seed, int verbose) {
-  auto inter = intersect(ktraj,surf,trange,tol,TimeDir::forwards,true,true);
+  auto inter = intersect(ktraj,surf,trange,tol,TimeDir::forwards,true);
+  if(inter.onsurface_)fillPlaneCovariance(ktraj,surf,inter,tol);
   if(!inter.onsurface_ || !inter.hascov_){
     cout << name << ": no intersection covariance " << inter << endl;
     return -1;
@@ -88,7 +89,7 @@ template <class KTRAJ, class SURF> int testBounds(std::string const& name, KTRAJ
     for(size_t ipar=0;ipar < NParams(); ++ipar)
       pars.parameters()[ipar] += gauss(gen)*sqrt(ktraj.params().covariance()(ipar,ipar));
     KTRAJ toytraj(pars,ktraj);
-    auto toyinter = intersect(toytraj,surf,toyrange,tol,TimeDir::forwards,false,true);
+    auto toyinter = intersect(toytraj,surf,toyrange,tol,TimeDir::forwards,true);
     if(!toyinter.onsurface_) continue;
     ++nsurf;
     if(toyinter.inbounds_) ++ninb;
@@ -119,7 +120,8 @@ template <class KTRAJ> int testTraj(std::string const& tname, KTRAJ const& ktraj
   VEC3 norm = VEC3(0.3,0.2,1.0).Unit();
   VEC3 pudir = norm.Cross(VEC3(0.0,1.0,0.0)).Unit();
   Plane plane(norm,pudir,VEC3(5.0,-3.0,400.0));
-  auto inter = intersect(ktraj,plane,trange,tol,TimeDir::forwards,true);
+  auto inter = intersect(ktraj,plane,trange,tol,TimeDir::forwards);
+  if(inter.onsurface_)fillPlaneCovariance(ktraj,plane,inter,tol);
   if(!inter.hascov_){
     cout << tname << ": no plane intersection" << endl;
     return -1;
@@ -175,7 +177,8 @@ template <class KTRAJ> int testCurved(std::string const& tname, KTRAJ const& ktr
   VEC3 zdir(0.0,0.0,1.0);
   double rcyl(200.0), hlen(1000.0);
   Cylinder cyl0(zdir,VEC3(0.0,0.0,0.0),rcyl,hlen);
-  auto inter = intersect(ktraj,cyl0,trange,tol,TimeDir::forwards,true);
+  auto inter = intersect(ktraj,cyl0,trange,tol,TimeDir::forwards);
+  if(inter.onsurface_)fillPlaneCovariance(ktraj,cyl0,inter,tol);
   if(!inter.hascov_){
     cout << tname << ": no cylinder intersection" << endl;
     return -1;
@@ -197,7 +200,7 @@ template <class KTRAJ> int testCurved(std::string const& tname, KTRAJ const& ktr
         status |= -1;
       }
       if(dsig < 0.0){
-        auto oobinter = intersect(ktraj,cyl,crange,tol,TimeDir::forwards,false,true);
+        auto oobinter = intersect(ktraj,cyl,crange,tol,TimeDir::forwards,true);
         if(definter.onsurface_ || !oobinter.onsurface_ || oobinter.inbounds_){
           cout << tname << " Cylinder end at " << dsig << " sigma: wrong oob behavior, default " << definter << " oob " << oobinter << endl;
           status |= -1;
