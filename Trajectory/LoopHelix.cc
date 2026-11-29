@@ -12,8 +12,8 @@ namespace KinKal {
     "Longitudinal Wavelength",
     "Cylinder Center X",
     "Cylinder Center Y",
-    "Azimuth at Z=0 Plane",
-    "Time at Z=0 Plane"};
+    "Azimuth at Z=Zref Plane",
+    "Time at Z=Zref Plane"};
   const vector<string> LoopHelix::paramNames_ = {
     "Radius","Lambda","CenterX","CenterY","Phi0","Time0"};
   const vector<string> LoopHelix::paramUnits_ = {
@@ -29,7 +29,7 @@ namespace KinKal {
 
   LoopHelix::LoopHelix() : mass_(0.0), charge_(0) {}
   LoopHelix::LoopHelix( VEC4 const& gpos, MOM4 const& gmom, int charge, double bnom, TimeRange const& range) : LoopHelix(gpos,gmom,charge,VEC3(0.0,0.0,bnom),range) {}
-  LoopHelix::LoopHelix( VEC4 const& gpos, MOM4 const& gmom, int charge, VEC3 const& bnom, TimeRange const& trange) : trange_(trange), mass_(gmom.M()), charge_(charge), bnom_(bnom) {
+  LoopHelix::LoopHelix( VEC4 const& gpos, MOM4 const& gmom, int charge, VEC3 const& bnom, TimeRange const& trange, double zref) : trange_(trange), mass_(gmom.M()), charge_(charge), bnom_(bnom), zref_(zref) {
     static double twopi = 2*M_PI;
     // Transform position and momentum into the system where Z is along the Bfield, which is the implicit coordinate system of the parameterization.
     // This is a pure rotation about the origin
@@ -45,8 +45,8 @@ namespace KinKal {
     param(rad_) = pt*invq;
     // longitudinal wavelength
     param(lam_) = lmom.Z()*invq;
-    // time when particle reaches local z=0
-    double zbar = lpos.Z()/lam();
+    // time when particle reaches local z=zref
+    double zbar = (lpos.Z()-zref_)/lam();
     param(t0_) = lpos.T() - zbar/omega();
     // compute winding that puts phi0 in the range -pi,pi
     double nwind = round((zbar - lmomphi)/twopi);
@@ -65,10 +65,26 @@ namespace KinKal {
     return fabs(lmom.Z())*BFieldMap::cbar()*bnom.R()>1e-6; // 0.001 micron
   }
 
+  double LoopHelix::zTime(double zpos, double thint) const {
+    static const double ztol(1e-6); // mm
+    static const unsigned maxniter(10); // converges in 1 iteration for a field along z
+    double ztime(thint);
+    for(unsigned iter=0; iter < maxniter; ++iter){
+      double dz = zpos - position3(ztime).Z();
+      if(fabs(dz) < ztol) break;
+      double vz = velocity(ztime).Z();
+      if(vz == 0.0) break;
+      ztime += dz/vz;
+    }
+    return ztime;
+  }
+
   void LoopHelix::syncPhi0(LoopHelix const& other) {
     // adjust the phi0 of this traj to agree with the reference, keeping its value (mod 2pi) the same.
     static double twopi = 2*M_PI;
-    int nloop = static_cast<int>(round( (other.phi0() - phi0())/twopi));
+    // compare at the same reference z
+    double ophi0 = other.phi0() + (zref_ - other.zref())/other.lam();
+    int nloop = static_cast<int>(round( (ophi0 - phi0())/twopi));
     if(nloop != 0) pars_.parameters()[phi0_] += nloop*twopi;
   }
 
@@ -107,6 +123,17 @@ namespace KinKal {
       setTransforms();
     }
 
+  double LoopHelix::localZ(VEC3 const& gpos, VEC3 const& bnom) {
+    auto g2l = Rotation3D(AxisAngle(VEC3(sin(bnom.Phi()),-cos(bnom.Phi()),0.0),bnom.Theta()));
+    return g2l(gpos).Z();
+  }
+
+  LoopHelix::LoopHelix(ParticleStateEstimate const& pstate, VEC3 const& bnom, TimeRange const& range, LocalReference) :
+    LoopHelix(pstate.position4(),pstate.momentum4(),pstate.charge(),bnom,range,localZ(pstate.position3(),bnom)) {
+      PSMAT dpds = dPardState(pstate.time());
+      pars_.covariance() = ROOT::Math::Similarity(dpds,pstate.stateCovariance());
+    }
+
   LoopHelix::LoopHelix(ParticleState const& pstate, VEC3 const& bnom, TimeRange const& range) :
     LoopHelix(pstate.position4(),pstate.momentum4(),pstate.charge(),bnom,range)
   {}
@@ -133,14 +160,21 @@ namespace KinKal {
     return ROOT::Math::Similarity(dxdp,params().covariance());
   }
 
-  PMAT LoopHelix::planeCovariance(double time,Plane const& plane) const {
-    // project covariance onto the U, V direction of the given plane
-    // particle direction cannot be orthogonal to the plane normal
+  PMAT LoopHelix::planeCovariance(double time,Plane const& plane, double dirtol) const {
+    // project the spatial covariance onto the U, V directions of the given plane.  The projection is
+    // along the particle direction, so the result describes the covariance of the point where the trajectory
+    // crosses the plane. Errors that displace the position along the particle direction (such as the t0 error) drop out of
+    // this linear projection.  The particle direction cannot lie in the plane: |cos| of the angle between the direction and
+    // the plane normal must exceed dirtol
     auto momdir = direction(time);
-    if(fabs(plane.normal().Dot(momdir)) < 1.0e-10)throw invalid_argument("Momentum direction lies in the plane");
+    double ndot = plane.normal().Dot(momdir);
+    if(fabs(ndot) < dirtol)throw invalid_argument("Momentum direction lies in the plane");
+    // a perturbation dx moves the crossing point by dx - momdir*(norm.dx)/(norm.momdir)
+    auto uproj = plane.uDirection() - plane.normal()*(plane.uDirection().Dot(momdir)/ndot);
+    auto vproj = plane.vDirection() - plane.normal()*(plane.vDirection().Dot(momdir)/ndot);
     auto dxdpvec = dXdPar(time);
-    SVEC3 uvec(plane.uDirection().X(),plane.uDirection().Y(),plane.uDirection().Z());
-    SVEC3 vvec(plane.vDirection().X(),plane.vDirection().Y(),plane.vDirection().Z());
+    SVEC3 uvec(uproj.X(),uproj.Y(),uproj.Z());
+    SVEC3 vvec(vproj.X(),vproj.Y(),vproj.Z());
     PPMAT dPlanedPar;
     dPlanedPar.Place_in_row(uvec*dxdpvec,0,0);
     dPlanedPar.Place_in_row(vvec*dxdpvec,1,0);
@@ -197,7 +231,7 @@ namespace KinKal {
   VEC3 LoopHelix::localPosition(double time) const {
     double df = dphi(time);
     double phival = df + phi0();
-    return VEC3(cx() + rad()*sin(phival), cy() - rad()*cos(phival), df*lam());
+    return VEC3(cx() + rad()*sin(phival), cy() - rad()*cos(phival), df*lam() + zref_);
   }
 
   VEC3 LoopHelix::direction(double time, MomBasis::Direction mdir) const {
@@ -270,6 +304,35 @@ namespace KinKal {
     return dPardMLoc(time)*g2lmat;
   }
 
+  DPDV LoopHelix::dPardBdB(double time) const {
+    // linearization of dPardB in db; columns are local field components, rotated to global at the end
+    auto xvec = localPosition(time);
+    auto mvec = localMomentum(time);
+    double br = bnom_.R();
+    DPDV jloc;
+    // magnitude change: only the local z component changes |B| to first order
+    double drad = -rad()/br;
+    jloc(rad_,2) = drad;
+    jloc(lam_,2) = -lam()/br;
+    jloc(phi0_,2) = -(xvec.Z()-zref_)/(br*lam());
+    jloc(cx_,2) = -sin(mvec.Phi())*drad;
+    jloc(cy_,2) = cos(mvec.Phi())*drad;
+    // direction change: rotation of the local state by BxdB = zhat x dbloc/br, linear in the local x and y components
+    auto dpds = dPardStateLoc(time);
+    for(size_t k=0;k<2;k++){
+      VEC3 dbloc(k==0?1.0:0.0, k==1?1.0:0.0, 0.0);
+      VEC3 BxdB = VEC3(0.0,0.0,1.0).Cross(dbloc)/br;
+      VEC3 dx = xvec.Cross(BxdB);
+      VEC3 dm = mvec.Cross(BxdB);
+      SVEC6 ds(dx.X(),dx.Y(),dx.Z(),dm.X(),dm.Y(),dm.Z());
+      DVEC dp = dpds*ds;
+      for(size_t i=0;i<NParams();i++) jloc(i,k) += dp[i];
+    }
+    RMAT g2lmat;
+    g2l_.GetRotationMatrix(g2lmat);
+    return jloc*g2lmat;
+  }
+
   PSMAT LoopHelix::dPardPardB(double time,VEC3 const& db) const {
     auto newbnom = bnom_ + db;
     double bfrac = bnom_.R()/newbnom.R();
@@ -282,7 +345,7 @@ namespace KinKal {
     DVEC dpdpdb_lam; dpdpdb_lam[lam_] = bfrac;
     DVEC dpdpdb_cx; dpdpdb_cx[cx_] = 1.0; dpdpdb_cx[rad_] = sphi*(1-bfrac);
     DVEC dpdpdb_cy; dpdpdb_cy[cy_] = 1.0; dpdpdb_cy[rad_] = -cphi*(1-bfrac);
-    DVEC dpdpdb_phi0; dpdpdb_phi0[phi0_] = 1.0;  dpdpdb_phi0[lam_] = -xvec.Z()*(1-1.0/bfrac)/(lam()*lam());
+    DVEC dpdpdb_phi0; dpdpdb_phi0[phi0_] = 1.0;  dpdpdb_phi0[lam_] = -(xvec.Z()-zref_)*(1-1.0/bfrac)/(lam()*lam());
     DVEC dpdpdb_t0; dpdpdb_t0[t0_] = 1.0;
     // build the matrix from these rows
     PSMAT dpdpdb;
@@ -311,7 +374,7 @@ namespace KinKal {
     double dbf  = (br - nbr)/nbr;
     retval[rad_] = rad()*dbf;
     retval[lam_] = lam()*dbf;
-    retval[phi0_] = xvec.Z()*(br -nbr)/br/lam();
+    retval[phi0_] = (xvec.Z()-zref_)*(br -nbr)/br/lam();
     retval[t0_] = 0.0;
     retval[cx_] = -sin(mvec.Phi())*retval[rad_];
     retval[cy_] = cos(mvec.Phi())*retval[rad_];
@@ -426,7 +489,7 @@ namespace KinKal {
 
   VEC3 LoopHelix::center(double time) const {
     // local transverse position is at the center.  Use the time to define the Z position
-    VEC3 cpos(cx(),cy(),dphi(time)*lam());
+    VEC3 cpos(cx(),cy(),dphi(time)*lam() + zref_);
     // transform to global coordinates
     auto gcpos = l2g_(cpos);
     return gcpos;

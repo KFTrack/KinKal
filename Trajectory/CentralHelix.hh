@@ -75,7 +75,7 @@ namespace KinKal {
       double momentum(double time=0) const  { return fabs(mass_ * pbar() / mbar()); }
       double momentumVariance(double time=0) const;
       double positionVariance(double time,MomBasis::Direction dir) const;
-      PMAT planeCovariance(double time,Plane const& plane) const;
+      PMAT planeCovariance(double time,Plane const& plane, double dirtol) const;
       double energy(double time=0) const  { return fabs(mass_ * ebar() / mbar()); }
       // local momentum direction basis
       void print(std::ostream& ost, int detail) const;
@@ -102,6 +102,11 @@ namespace KinKal {
       double z0() const { return paramVal(z0_); }
       double tanDip() const { return paramVal(tanDip_); }
       double t0() const { return paramVal(t0_); }
+      // time at the canonical reference of this parameterization: the point of closest approach to the (local) z axis
+      double referenceTime() const { return t0(); }
+      // time at which the trajectory crosses the global z plane zpos, nearest the hint time thint.  Exact (to 1e-6 mm), iterating
+      // from the hint with the local z velocity; if the z velocity vanishes the hint is returned
+      double zTime(double zpos, double thint) const;
       // express fit results as a state vector (global coordinates)
       ParticleState state(double time) const {  return ParticleState(position4(time),momentum4(time),charge()); }
       ParticleStateEstimate stateEstimate(double time) const;
@@ -137,6 +142,7 @@ namespace KinKal {
       // Parameter derivatives given a change in BFieldMap
       DVEC dPardB(double time) const;
       DVEC dPardB(double time, VEC3 const& BPrime) const;
+      DPDV dPardBdB(double time) const; // linear Jacobian of dPardB: parameter change per (global) BField vector change, with the state at time fixed
       PSMAT dPardPardB(double time,VEC3 const& db) const; // Parameter covariance rotation for a change in BField
 
       // flip the helix in time and charge; it remains unchanged geometrically
@@ -150,6 +156,7 @@ namespace KinKal {
       // helix interface
       VEC3 center(double time) const; // helix center in global coordinates
       Ray tangent(double time) const; // tangent to the helix at a given time
+      Ray axis(double time) const; // helix axis in global coordinates, directed along the motion
       // linear approximation
       Ray linearize(double time) const { return tangent(time); }
       double bendRadius() const { return fabs(1.0/omega()); }

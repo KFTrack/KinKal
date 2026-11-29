@@ -75,7 +75,7 @@ class KinematicLine {
 
     double momentumVariance(double time) const { return pars_.covariance()(mom_,mom_); }
     double positionVariance(double time,MomBasis::Direction dir) const;
-    PMAT planeCovariance(double time,Plane const& plane) const;
+    PMAT planeCovariance(double time,Plane const& plane, double dirtol) const;
     double energy() const { double momval = mom(); return sqrt(momval*momval+mass_*mass_); }
     double energy(double time) const { return energy(); }
 
@@ -89,6 +89,11 @@ class KinematicLine {
     double z0() const { return paramVal(z0_); }
     double theta() const { return paramVal(theta_); }
     double t0() const { return paramVal(t0_); }
+    // time at the canonical reference of this parameterization: the point of closest approach to the z axis
+    double referenceTime() const { return t0(); }
+    // time at which the trajectory crosses the global z plane zpos, nearest the hint time thint.  Exact (to 1e-6 mm), iterating
+    // from the hint with the local z velocity; if the z velocity vanishes the hint is returned
+    double zTime(double zpos, double thint) const;
     double mom() const { return paramVal(mom_); }
 
     // express fit results as a state vector (global coordinates)
@@ -145,6 +150,7 @@ class KinematicLine {
     // Parameter derivatives given a change in BField.  These return null for KinematicLine
     DVEC dPardB(double time) const { return DVEC(); }
     DVEC dPardB(double time, VEC3 const& BPrime) const { return DVEC(); }
+    DPDV dPardBdB(double time) const { return DPDV(); }
     PSMAT dPardPardB(double time,VEC3 const& db) const { return ROOT::Math::SMatrixIdentity(); }
     // linear approximation
     Ray linearize(double time) const;

@@ -44,6 +44,7 @@
 #include "KinKal/Fit/Config.hh"
 #include "KinKal/Fit/Status.hh"
 #include "KinKal/Fit/Domain.hh"
+#include "KinKal/Fit/TrackUpdater.hh"
 #include "KinKal/General/BFieldMap.hh"
 #include "KinKal/General/CloneContext.hh"
 #include "KinKal/General/TimeRange.hh"
@@ -110,7 +111,10 @@ namespace KinKal {
       void extend(Config const& config, HITCOL& hits, EXINGCOL& exings );
       // extrapolate the fit through the magnetic field with the given config until the given predicate is satisfied. This function requires
       // the fit be valid, otherwise the return code is false.  If successful the status, domains, and trajectory of the fit are updated
-      // Note that the actual fit itself is unchanged
+      // Note that the actual fit itself is unchanged.
+      // XTEST provides maxDt(), maxDtStep(), dpTolerance() and needsExtrapolation(ptraj,tdir).  If it also provides localReference(), and that returns true,
+      // the extrapolated pieces of trajectories that support it (LoopHelix) have t0 and phi0 referenced to their own z (LoopHelix::LocalReference)
+      // instead of z=0. Use this only when the extrapolated pieces won't be refit.
       template <class XTEST> bool extrapolate(TimeDir tdir, XTEST const& XTest);
       // extrapolate the fit through a material xing. Return value is true if the effect is added and fit updated.
       bool extrapolate(EXINGPTR const& exing,TimeDir const& tdir);
@@ -156,6 +160,7 @@ namespace KinKal {
       bool extendDomains(TimeRange const& fitrange, bool& added);
       void updateDomains(PKTRAJ const& ptraj); // Update domains between iterations
       void iterate(MetaIterConfig const& miconfig);
+      void updateConfig(MetaIterConfig const& schedconfig, MetaIterConfig& miconfig) const; // run the TrackUpdaters of a scheduled meta-iteration on this track
       void setStatus(PKTRAJPTR& ptrajptr);
       void initFitState(FitStateArray& states, TimeRange const& fitrange, double dwt=1.0);
       PKTRAJPTR initTraj(FitState& state, TimeRange const& fitrange);
@@ -171,6 +176,7 @@ namespace KinKal {
       void coverEndDomain(TimeDir const& tdir);
       // record an extrapolation failure; always returns false
       bool extrapolationFailed(Status::status stat, const char* comment);
+      Domain const* extrapolationDomain(double time) const; // the domain containing the given time, if any (nullptr otherwise)
       auto& status() { return history_.back(); } // most recent status
       // divide a trajectory into magnetic 'domains' within which the BField can be considered constant (parameter change is within tolerance)
       // payload
@@ -537,9 +543,22 @@ namespace KinKal {
       auto miconfig  = *imiconfig;
       // keep the meta-iteration count correct even if we extend the fit.
       unsigned nmeta = history_.size() == 0? 0 : fitStatus().miter_ + 1;
+      // track updaters run once, before the first iteration of the meta-iteration, so they see the state and status
+      // reached by the previous one.  An exception is recorded in the status of the meta-iteration's first iteration.
+      std::optional<std::string> uperror;
+      try {
+        updateConfig(*imiconfig,miconfig);
+      } catch (std::exception const& error) {
+        uperror = error.what();
+      }
       unsigned niter(0);
       do{
         history_.push_back(Status(nmeta,niter++));
+        if(uperror){
+          status().status_ = Status::failed;
+          status().comment_ = *uperror;
+          break;
+        }
         // catch exceptions and record them in the status
         try {
           iterate(miconfig);
@@ -562,6 +581,14 @@ namespace KinKal {
       }
     }
     if(config().plevel_ > Config::none)print(std::cout, config().plevel_);
+  }
+
+  // let the TrackUpdaters in the scheduled configuration add payloads to this track's copy of it
+  template <class KTRAJ> void Track<KTRAJ>::updateConfig(MetaIterConfig const& schedconfig, MetaIterConfig& miconfig) const {
+    for(auto const& updater : schedconfig.updaters()){
+      auto const* tupdater = std::any_cast<typename TrackUpdater<KTRAJ>::PTR>(&updater);
+      if(tupdater != nullptr && *tupdater)(*tupdater)->update(*this,miconfig);
+    }
   }
 
   // single algebraic iteration of the fit
@@ -951,6 +978,8 @@ namespace KinKal {
 
   template<class KTRAJ> template <class XTEST> bool Track<KTRAJ>::extrapolate(TimeDir tdir, XTEST const& xtest) {
     bool retval = fitStatus().usable();
+    bool localref(false);
+    if constexpr (requires { xtest.localReference(); }) localref = xtest.localReference();
     if(retval){
       if(config().bfcorr_){
         // the step is clamped to [mindtstep_, maxDtStep], which needs a non-empty interval
@@ -1002,7 +1031,8 @@ namespace KinKal {
                 handed_off = true;
                 break;
               }
-              Domain domain(range,*midfield);
+              Domain domain(range,*midfield,bfield_.fieldGrad(midpos),config().xportmincos_);
+              domain.setLocalReference(localref);
               addDomain(domain,tdir,true);
               time = tdir == TimeDir::forwards ? domain.end() : domain.begin();
             }
@@ -1035,8 +1065,9 @@ namespace KinKal {
               auto const& ktraj = fittraj_->nearestPiece(time);
               double dt = std::clamp(bfield_.rangeInTolerance(ktraj,time,xtest.dpTolerance()),config().mindtstep_,xtest.maxDtStep());
               TimeRange range = tdir == TimeDir::forwards ? TimeRange(time,time+dt) : TimeRange(time-dt,time);
-              auto domainfield = bfield_.fieldVect(ktraj.position3(range.mid()));
-              Domain domain(range,domainfield);
+              VEC3 midpos = ktraj.position3(range.mid());
+              Domain domain(range,bfield_.fieldVect(midpos),bfield_.fieldGrad(midpos),config().xportmincos_);
+              domain.setLocalReference(localref);
               addDomain(domain,tdir,true);
               time = tdir == TimeDir::forwards ? domain.end() : domain.begin();
             }
@@ -1154,6 +1185,19 @@ namespace KinKal {
     domains_.insert(dptr);
   }
 
+  template<class KTRAJ> Domain const* Track<KTRAJ>::extrapolationDomain(double time) const {
+    // extrapolation adds domains at the ends, so search from the closer end
+    if(domains_.empty()) return nullptr;
+    if(time >= 0.5*((*domains_.cbegin())->begin() + (*domains_.crbegin())->end())){
+      for(auto idom = domains_.crbegin(); idom != domains_.crend(); ++idom)
+        if((*idom)->range().inRange(time)) return idom->get();
+    } else {
+      for(auto idom = domains_.cbegin(); idom != domains_.cend(); ++idom)
+        if((*idom)->range().inRange(time)) return idom->get();
+    }
+    return nullptr;
+  }
+
   template<class KTRAJ> bool Track<KTRAJ>::extrapolate(EXINGPTR const& exingptr,TimeDir const& tdir) {
     bool retval = fitStatus().usable();
     if(retval){
@@ -1161,14 +1205,16 @@ namespace KinKal {
         // make sure the time is legal
         retval = fittraj_->back().range().inRange(exingptr->time());
         if(retval){
-          auto& exmat = effects_.emplace_back(std::make_unique<KKMAT>(exingptr,*fittraj_));
-          exmat->extrapolate(*fittraj_,tdir);
+          auto exmat = std::make_unique<KKMAT>(exingptr,*fittraj_);
+          exmat->extrapolate(*fittraj_,tdir,extrapolationDomain(exingptr->time()));
+          effects_.emplace_back(std::move(exmat));
         }
       } else {
         retval = fittraj_->front().range().inRange(exingptr->time());
         if(retval){
-          auto& exmat = effects_.emplace_front(std::make_unique<KKMAT>(exingptr,*fittraj_));
-          exmat->extrapolate(*fittraj_,tdir);
+          auto exmat = std::make_unique<KKMAT>(exingptr,*fittraj_);
+          exmat->extrapolate(*fittraj_,tdir,extrapolationDomain(exingptr->time()));
+          effects_.emplace_front(std::move(exmat));
         }
       }
     }

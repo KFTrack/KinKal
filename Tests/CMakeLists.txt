@@ -11,6 +11,7 @@ set( TEST_SOURCE_FILES
     CentralHelixPKTraj_unit.cc
     CentralHelix_unit.cc
     ConstantDistanceToTime_unit.cc
+    ExtrapolationCovariance_unit.cc
     KinematicLineClosestApproach_unit.cc
     KinematicLineBField_unit.cc
     KinematicLineDerivs_unit.cc
@@ -28,8 +29,12 @@ set( TEST_SOURCE_FILES
     Geometry_unit.cc
     Intersection_unit.cc
     IntersectReturn_unit.cc
+    IntersectionCovariance_unit.cc
+    IntersectionBounds_unit.cc
+    IntersectTilt_unit.cc
     MatEnv_unit.cc
     Truncate_unit.cc
+    TrackUpdater_unit.cc
 )
 
 # Generate unit test targets

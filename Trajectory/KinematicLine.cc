@@ -98,6 +98,13 @@ namespace KinKal {
   KinematicLine::KinematicLine(KinematicLine const& other, VEC3 const& bnom, double trot) : KinematicLine(other) {
   }
 
+  double KinematicLine::zTime(double zpos, double thint) const {
+    // z is linear in time, so this is exact
+    double vz = velocity(thint).Z();
+    if(vz == 0.0) return thint;
+    return thint + (zpos - position3(thint).Z())/vz;
+  }
+
   void KinematicLine::syncPhi0(KinematicLine const& other) {
 // adjust the phi0 of this traj to agree with the reference, keeping its value (mod 2pi) the same.
     static double twopi = 2*M_PI;
@@ -132,14 +139,21 @@ namespace KinKal {
     return ROOT::Math::Similarity(dxdp,params().covariance());
   }
 
-  PMAT KinematicLine::planeCovariance(double time,Plane const& plane) const {
-    // project covariance onto the U, V direction of the given plane
-    // particle direction cannot be orthogonal to the plane normal
+  PMAT KinematicLine::planeCovariance(double time,Plane const& plane, double dirtol) const {
+    // project the spatial covariance onto the U, V directions of the given plane.  The projection is
+    // along the particle direction, so the result describes the covariance of the point where the trajectory
+    // crosses the plane. Errors that displace the position along the particle direction (such as the t0 error) drop out of
+    // this linear projection.  The particle direction cannot lie in the plane: |cos| of the angle between the direction and
+    // the plane normal must exceed dirtol
     auto momdir = direction(time);
-    if(fabs(plane.normal().Dot(momdir)) < 1.0e-10)throw invalid_argument("Momentum direction lies in the plane");
+    double ndot = plane.normal().Dot(momdir);
+    if(fabs(ndot) < dirtol)throw invalid_argument("Momentum direction lies in the plane");
+    // a perturbation dx moves the crossing point by dx - momdir*(norm.dx)/(norm.momdir)
+    auto uproj = plane.uDirection() - plane.normal()*(plane.uDirection().Dot(momdir)/ndot);
+    auto vproj = plane.vDirection() - plane.normal()*(plane.vDirection().Dot(momdir)/ndot);
     auto dxdpvec = dXdPar(time);
-    SVEC3 uvec(plane.uDirection().X(),plane.uDirection().Y(),plane.uDirection().Z());
-    SVEC3 vvec(plane.vDirection().X(),plane.vDirection().Y(),plane.vDirection().Z());
+    SVEC3 uvec(uproj.X(),uproj.Y(),uproj.Z());
+    SVEC3 vvec(vproj.X(),vproj.Y(),vproj.Z());
     PPMAT dPlanedPar;
     dPlanedPar.Place_in_row(uvec*dxdpvec,0,0);
     dPlanedPar.Place_in_row(vvec*dxdpvec,1,0);

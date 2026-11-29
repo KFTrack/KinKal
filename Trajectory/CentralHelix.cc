@@ -14,7 +14,7 @@ namespace KinKal {
     "xy plane curvature of the track #omega",
     "Distance from the closest approach to the origin z_{0}",
     "Tangent of the track dip angle in the #rho - z projection tan#lambda",
-    "Time at Z=0 Plane"};
+    "Time at closest approach t_{0}"};
   const vector<string> CentralHelix::paramNames_ = {
     "D0","Phi0","Omega","Z0","TanDip","Time0"};
   const vector<string> CentralHelix::paramUnits_ = {
@@ -136,6 +136,20 @@ namespace KinKal {
       pars_.covariance() = ROOT::Math::Similarity(dpds,pstate.stateCovariance());
     }
 
+  double CentralHelix::zTime(double zpos, double thint) const {
+    static const double ztol(1e-6); // mm
+    static const unsigned maxniter(10); // converges in 1 iteration for a field along z
+    double ztime(thint);
+    for(unsigned iter=0; iter < maxniter; ++iter){
+      double dz = zpos - position3(ztime).Z();
+      if(fabs(dz) < ztol) break;
+      double vz = velocity(ztime).Z();
+      if(vz == 0.0) break;
+      ztime += dz/vz;
+    }
+    return ztime;
+  }
+
   void CentralHelix::syncPhi0(CentralHelix const& other) {
     // adjust the phi0 of this traj to agree with the reference, keeping its value (mod 2pi) the same.
     static double twopi = 2*M_PI;
@@ -164,14 +178,21 @@ namespace KinKal {
     return ROOT::Math::Similarity(dxdp,params().covariance());
   }
 
-  PMAT CentralHelix::planeCovariance(double time,Plane const& plane) const {
-    // project covariance onto the U, V direction of the given plane
-    // particle direction cannot be orthogonal to the plane normal
+  PMAT CentralHelix::planeCovariance(double time,Plane const& plane, double dirtol) const {
+    // project the spatial covariance onto the U, V directions of the given plane.  The projection is
+    // along the particle direction, so the result describes the covariance of the point where the trajectory
+    // crosses the plane. Errors that displace the position along the particle direction (such as the t0 error) drop out of
+    // this linear projection.  The particle direction cannot lie in the plane: |cos| of the angle between the direction and
+    // the plane normal must exceed dirtol
     auto momdir = direction(time);
-    if(fabs(plane.normal().Dot(momdir)) < 1.0e-10)throw invalid_argument("Momentum direction lies in the plane");
+    double ndot = plane.normal().Dot(momdir);
+    if(fabs(ndot) < dirtol)throw invalid_argument("Momentum direction lies in the plane");
+    // a perturbation dx moves the crossing point by dx - momdir*(norm.dx)/(norm.momdir)
+    auto uproj = plane.uDirection() - plane.normal()*(plane.uDirection().Dot(momdir)/ndot);
+    auto vproj = plane.vDirection() - plane.normal()*(plane.vDirection().Dot(momdir)/ndot);
     auto dxdpvec = dXdPar(time);
-    SVEC3 uvec(plane.uDirection().X(),plane.uDirection().Y(),plane.uDirection().Z());
-    SVEC3 vvec(plane.vDirection().X(),plane.vDirection().Y(),plane.vDirection().Z());
+    SVEC3 uvec(uproj.X(),uproj.Y(),uproj.Z());
+    SVEC3 vvec(vproj.X(),vproj.Y(),vproj.Z());
     PPMAT dPlanedPar;
     dPlanedPar.Place_in_row(uvec*dxdpvec,0,0);
     dPlanedPar.Place_in_row(vvec*dxdpvec,1,0);
@@ -475,6 +496,28 @@ namespace KinKal {
     return retval;
   }
 
+  DPDV CentralHelix::dPardBdB(double time) const {
+    // linearization of dPardB in dB; columns are local field components, rotated to global at the end
+    DPDV jloc;
+    // magnitude change: only the local z component changes |B| to first order
+    DVEC dpdbz = dPardB(time)/bnomR();
+    for(size_t i=0;i<NParams();i++) jloc(i,2) = dpdbz[i];
+    // direction change: rotation of the local state by BxdB = zhat x dBloc/|B|, linear in the local x and y components
+    auto xvec = localPosition(time);
+    auto mvec = localMomentum(time);
+    auto dpds = dPardStateLoc(time);
+    for(size_t k=0;k<2;k++){
+      VEC3 BxdB = VEC3(0.0,0.0,1.0).Cross(VEC3(k==0?1.0:0.0, k==1?1.0:0.0, 0.0))/bnomR();
+      VEC3 dx = xvec.Cross(BxdB);
+      VEC3 dm = mvec.Cross(BxdB);
+      DVEC dp = dpds*SVEC6(dx.X(),dx.Y(),dx.Z(),dm.X(),dm.Y(),dm.Z());
+      for(size_t i=0;i<NParams();i++) jloc(i,k) = dp[i];
+    }
+    RMAT g2lmat;
+    g2l_.GetRotationMatrix(g2lmat);
+    return jloc*g2lmat;
+  }
+
   VEC3 CentralHelix::center(double time) const {
     // local transverse position is at the center.  Use the time to define the Z position
     VEC3 cpos = center();
@@ -486,6 +529,13 @@ namespace KinKal {
 
   Ray CentralHelix::tangent(double time) const {
     return Ray(direction(time),position3(time));
+  }
+
+  Ray CentralHelix::axis(double time) const {
+    // direction is along Bnom, signed by the velocity component along it.  Note Bnom is in global coordinates
+    VEC3 adir = bnom_.Unit();
+    if(adir.Dot(velocity(time)) < 0.0) adir *= -1.0;
+    return Ray(adir,center(time));
   }
 
   double CentralHelix::sagitta(double trange) const {

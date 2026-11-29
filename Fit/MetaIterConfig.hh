@@ -17,6 +17,8 @@ namespace KinKal {
       MetaIterConfig(double temp) : temp_(temp) {}
       // add updater
       void addUpdater(std::any const& updater) { updaters_.push_back(updater); }
+      // replace any existing updater of this type with the given one (or add it if there is none)
+      template<class UPDATER> void replaceUpdater(UPDATER const& updater);
       // set how hits and material crossings choose their reference trajectory piece
       void setHitRefPiece(RefPieceStrategy strategy) { hitref_ = strategy; }
       void setXingRefPiece(RefPieceStrategy strategy) { xingref_ = strategy; }
@@ -26,6 +28,7 @@ namespace KinKal {
       double temperature() const { return temp_; } // dimensionless parameter interpreted Additively, scaled by the relevant parameter error
       double varianceScale() const { return (1.0+temp_)*(1.0+temp_); } // variance scaling factor
       size_t nUpdaters() const { return updaters_.size(); }
+      std::vector<std::any> const& updaters() const { return updaters_; }
       RefPieceStrategy hitRefPiece() const { return hitref_; }
       RefPieceStrategy xingRefPiece() const { return xingref_; }
       unsigned maxPieceIter() const { return maxpieceiter_; }
@@ -56,6 +59,10 @@ namespace KinKal {
       }
     }
     return retval;
+  }
+  template<class UPDATER> void MetaIterConfig::replaceUpdater(UPDATER const& updater) {
+    std::erase_if(updaters_,[](std::any const& upd){ return std::any_cast<UPDATER>(&upd) != nullptr; });
+    updaters_.emplace_back(updater);
   }
   std::ostream& operator <<(std::ostream& os, MetaIterConfig const& miconfig );
 }
