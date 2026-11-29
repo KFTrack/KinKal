@@ -99,6 +99,8 @@ namespace KinKal {
       else
         varscale_ = 1.0;
     }
+    // track-level material scale (see Fit/TrackUpdater.hh), if this meta-iteration has one
+    this->findMaterialScale(miconfig);
     smat_.findXings(tpca_.tpData(),sxconfig_,mxings_);
     if(mxings_.size() > 0){
       fparams_ = this->parameterChange(varscale_);

@@ -7,6 +7,7 @@
 #include "KinKal/General/CloneContext.hh"
 #include "KinKal/General/MomBasis.hh"
 #include "KinKal/Detector/MaterialXing.hh"
+#include "KinKal/Detector/MaterialScale.hh"
 #include "KinKal/Trajectory/ParticleTrajectory.hh"
 #include "KinKal/Fit/MetaIterConfig.hh"
 #include <vector>
@@ -42,8 +43,23 @@ namespace KinKal {
       void materialEffects(double& dmom, double& paramomvar, double& perpmomvar) const;
       // sum radiation fraction
       double radiationFraction() const;
+      // scale factors applied to the ionization energy loss, its variance, and the scattering variance in materialEffects
+      MaterialScale const& materialScale() const { return mscale_; }
+    protected:
+      void setMaterialScale(MaterialScale const& mscale) { mscale_ = mscale; }
+      // set the material scale from a payload of type SCALE (MaterialScale or a subclass) in this meta-iteration configuration,
+      // if there is one; otherwise keep the current scale.  Returns true if a payload was found.
+      // Subclasses that support track-level material corrections call this in updateState
+      template <class SCALE=MaterialScale> bool findMaterialScale(MetaIterConfig const& miconfig);
     private:
+      MaterialScale mscale_; // default: no scaling
   };
+
+  template <class KTRAJ> template <class SCALE> bool ElementXing<KTRAJ>::findMaterialScale(MetaIterConfig const& miconfig) {
+    auto const* mscale = miconfig.findUpdater<SCALE>();
+    if(mscale != nullptr) mscale_ = static_cast<MaterialScale const&>(*mscale);
+    return mscale != nullptr;
+  }
 
   // cloning requires domain knowledge of pointer members of the cloned object,
   // which must be reassigned explicitly; the default action is thus to throw
@@ -98,10 +114,11 @@ namespace KinKal {
     double mass = referenceTrajectory().mass();
     // loop over individual materials and accumulate their effects
     double dE(0.0), dEVar(0.0), scatvar(0.0);
+    // ionization, radiation and scattering are scaled separately (see MaterialScale); the default scale changes nothing
     for(auto const& mxing : matXings()){
-      dE += mxing.dmat_.energyLoss(mom,mxing.plen_,mass);
-      dEVar += mxing.dmat_.energyLossVar(mom,mxing.plen_,mass);
-      scatvar += mxing.dmat_.scatterAngleVar(mom,mxing.plen_,mass);
+      dE += mscale_.ionization_eloss_*mxing.dmat_.ionizationEnergyLoss(mom,mxing.plen_,mass) + mscale_.radiation_eloss_*mxing.dmat_.radiationEnergyLoss(mom,mxing.plen_,mass);
+      dEVar += mscale_.ionization_elossvar_*mxing.dmat_.ionizationEnergyLossVar(mom,mxing.plen_,mass) + mscale_.radiation_elossvar_*mxing.dmat_.radiationEnergyLossVar(mom,mxing.plen_,mass);
+      scatvar += mscale_.scatvar_*mxing.dmat_.scatterAngleVar(mom,mxing.plen_,mass);
     }
     // convert energy change to change in momentum
     double dmdE = E/mom;

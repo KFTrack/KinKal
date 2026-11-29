@@ -44,6 +44,7 @@
 #include "KinKal/Fit/Config.hh"
 #include "KinKal/Fit/Status.hh"
 #include "KinKal/Fit/Domain.hh"
+#include "KinKal/Fit/TrackUpdater.hh"
 #include "KinKal/General/BFieldMap.hh"
 #include "KinKal/General/CloneContext.hh"
 #include "KinKal/General/TimeRange.hh"
@@ -159,6 +160,7 @@ namespace KinKal {
       bool extendDomains(TimeRange const& fitrange, bool& added);
       void updateDomains(PKTRAJ const& ptraj); // Update domains between iterations
       void iterate(MetaIterConfig const& miconfig);
+      void updateConfig(MetaIterConfig const& schedconfig, MetaIterConfig& miconfig) const; // run the TrackUpdaters of a scheduled meta-iteration on this track
       void setStatus(PKTRAJPTR& ptrajptr);
       void initFitState(FitStateArray& states, TimeRange const& fitrange, double dwt=1.0);
       PKTRAJPTR initTraj(FitState& state, TimeRange const& fitrange);
@@ -541,9 +543,22 @@ namespace KinKal {
       auto miconfig  = *imiconfig;
       // keep the meta-iteration count correct even if we extend the fit.
       unsigned nmeta = history_.size() == 0? 0 : fitStatus().miter_ + 1;
+      // track updaters run once, before the first iteration of the meta-iteration, so they see the state and status
+      // reached by the previous one.  An exception is recorded in the status of the meta-iteration's first iteration.
+      std::optional<std::string> uperror;
+      try {
+        updateConfig(*imiconfig,miconfig);
+      } catch (std::exception const& error) {
+        uperror = error.what();
+      }
       unsigned niter(0);
       do{
         history_.push_back(Status(nmeta,niter++));
+        if(uperror){
+          status().status_ = Status::failed;
+          status().comment_ = *uperror;
+          break;
+        }
         // catch exceptions and record them in the status
         try {
           iterate(miconfig);
@@ -566,6 +581,14 @@ namespace KinKal {
       }
     }
     if(config().plevel_ > Config::none)print(std::cout, config().plevel_);
+  }
+
+  // let the TrackUpdaters in the scheduled configuration add payloads to this track's copy of it
+  template <class KTRAJ> void Track<KTRAJ>::updateConfig(MetaIterConfig const& schedconfig, MetaIterConfig& miconfig) const {
+    for(auto const& updater : schedconfig.updaters()){
+      auto const* tupdater = std::any_cast<typename TrackUpdater<KTRAJ>::PTR>(&updater);
+      if(tupdater != nullptr && *tupdater)(*tupdater)->update(*this,miconfig);
+    }
   }
 
   // single algebraic iteration of the fit

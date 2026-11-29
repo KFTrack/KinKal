@@ -34,6 +34,7 @@ set( TEST_SOURCE_FILES
     IntersectTilt_unit.cc
     MatEnv_unit.cc
     Truncate_unit.cc
+    TrackUpdater_unit.cc
 )
 
 # Generate unit test targets
