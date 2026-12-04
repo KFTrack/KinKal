@@ -119,7 +119,7 @@ namespace MatEnv {
       energylossmode _elossmode;
       double _scatterfrac; // fraction of scattering distribution to include in RMS
       double _erad; // bremsstrahlong fractional energy loss scale
-      double _eradvar; // bremsstrahlong fractional energy loss variance scale
+      double _eradvar; // bremsstrahlong fractional energy loss variance scale (linear in path length)
       //
       //  Specific data for this material
       //

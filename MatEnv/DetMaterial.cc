@@ -81,7 +81,9 @@ namespace MatEnv {
     double ymax = dmconf.ebrehmsfrac_;
     // energy loss through 1 radiation length of this material
     _erad = (_density/_radthick)*(4.0*ymax/3.0 -2.0*pow(ymax,2)/3.0 + pow(ymax,3)/3.0); // energy loss per radiation length per MeV
-    _eradvar = pow(_density/_radthick,2)*(2.0*pow(ymax,2)/3.0 - 4.0*pow(ymax,3)/9.0 + pow(ymax,4)/4.0); // energy variance per (rad length per MeV)^2
+    // photon emission is a compound Poisson process, so the variance of the energy radiated below the cutoff is the
+    // integral of y^2 times the photon spectrum, and is linear in the path length (in radiation lengths), like the mean
+    _eradvar = (_density/_radthick)*(2.0*pow(ymax,2)/3.0 - 4.0*pow(ymax,3)/9.0 + pow(ymax,4)/4.0); // energy variance per radiation length per MeV^2
   }
 
   DetMaterial::~DetMaterial()
@@ -215,7 +217,7 @@ namespace MatEnv {
     double retval(0.0);
     static const double small(1e-3);
     if(fabs(mass-e_mass_)<small){ // crude test to select electrons; should be replaced by a propoer particle enum TODO
-      retval = -mom*pathlen*_erad;
+      retval = -mom*fabs(pathlen)*_erad;
     }
     return retval;
   }
@@ -223,7 +225,7 @@ namespace MatEnv {
     double retval(0.0);
     static const double small(1e-3);
     if(fabs(mass-e_mass_)<small){ // crude test to select electrons; should be replaced by a propoer particle enum TODO
-      retval = pow(mom*pathlen,2)*_eradvar;
+      retval = mom*mom*fabs(pathlen)*_eradvar;
     }
     return retval;
   }

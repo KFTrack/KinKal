@@ -3,8 +3,8 @@
 //  - MetaIterConfig::replaceUpdater replaces a payload of the same type, and payload subclasses are distinct types
 //  - a TrackUpdater in a meta-iteration of the schedule is called exactly once per fit, at the start of that meta-iteration,
 //    with the track and that track's copy of the configuration
-//  - a MaterialScale payload it adds reaches the (Examples) StrawXings, and scales the ionization and radiation energy
-//    losses, their variances, and the scattering variance in ElementXing::materialEffects
+//  - a MaterialScale payload it adds reaches the (Examples) StrawXings, and scales the ionization energy loss, its
+//    variance, and the scattering variance in ElementXing::materialEffects, and leaves the radiation terms unscaled
 //  - without a payload the material effects are bitwise identical to the unscaled sum (DetMaterial::energyLoss etc.)
 //
 #include "KinKal/Trajectory/LoopHelix.hh"
@@ -35,10 +35,9 @@ namespace {
 
   struct OtherScale : public MaterialScale {}; // a distinct payload type
 
-  const MaterialScale testScale{2.0,3.0,1.5,5.0,4.0}; // distinct values, so any mixup of the factors is detected
+  const MaterialScale testScale{2.0,3.0,4.0}; // distinct values, so any mixup of the factors is detected
   bool sameScale(MaterialScale const& a, MaterialScale const& b) {
-    return a.ionization_eloss_ == b.ionization_eloss_ && a.ionization_elossvar_ == b.ionization_elossvar_ &&
-      a.radiation_eloss_ == b.radiation_eloss_ && a.radiation_elossvar_ == b.radiation_elossvar_ && a.scatvar_ == b.scatvar_;
+    return a.ionization_eloss_ == b.ionization_eloss_ && a.ionization_elossvar_ == b.ionization_elossvar_ && a.scatvar_ == b.scatvar_;
   }
   const double updaterTemp(0.0); // temperature of the meta-iteration with the updater
 
@@ -67,7 +66,7 @@ namespace {
   void testConfig() {
     MetaIterConfig miconfig(1.0);
     miconfig.addUpdater(StrawXingConfig(0.3,5.0,10.0,true));
-    miconfig.replaceUpdater(MaterialScale{1.5,1.0,1.0,1.0,1.0});
+    miconfig.replaceUpdater(MaterialScale{1.5,1.0,1.0});
     miconfig.replaceUpdater(testScale);
     check(miconfig.nUpdaters() == 2,"replaceUpdater replaces a payload of the same type");
     auto const* mscale = miconfig.findUpdater<MaterialScale>();
@@ -104,8 +103,8 @@ namespace {
     double E = ref.energy(), mom = ref.momentum(), mass = ref.mass();
     double dE(0.0), dEVar(0.0), scatvar(0.0);
     for(auto const& mx : xing.matXings()){
-      dE += ms.ionization_eloss_*mx.dmat_.ionizationEnergyLoss(mom,mx.plen_,mass) + ms.radiation_eloss_*mx.dmat_.radiationEnergyLoss(mom,mx.plen_,mass);
-      dEVar += ms.ionization_elossvar_*mx.dmat_.ionizationEnergyLossVar(mom,mx.plen_,mass) + ms.radiation_elossvar_*mx.dmat_.radiationEnergyLossVar(mom,mx.plen_,mass);
+      dE += ms.ionization_eloss_*mx.dmat_.ionizationEnergyLoss(mom,mx.plen_,mass) + mx.dmat_.radiationEnergyLoss(mom,mx.plen_,mass);
+      dEVar += ms.ionization_elossvar_*mx.dmat_.ionizationEnergyLossVar(mom,mx.plen_,mass) + mx.dmat_.radiationEnergyLossVar(mom,mx.plen_,mass);
       scatvar += ms.scatvar_*mx.dmat_.scatterAngleVar(mom,mx.plen_,mass);
     }
     double dmdE = E/mom;
@@ -205,7 +204,7 @@ namespace {
       }
       check(nactive > 0,elabel + " has active material xings");
       if(mass < 1.0)
-        check(radloss < 0.0 && radvar > 0.0,elabel + " electron radiation terms present, so their scales are tested");
+        check(radloss < 0.0 && radvar > 0.0,elabel + " electron radiation terms present, and tested to be unscaled");
       else
         check(radloss == 0.0 && radvar == 0.0,elabel + " no muon radiation terms");
       check(scaledefault,elabel + " reference fit xings have the default scale");
