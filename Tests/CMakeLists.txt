@@ -1,6 +1,7 @@
 # List of unit test sources
 
 set( TEST_SOURCE_FILES
+    AxisAlignedBox_unit.cc
     CaloDistanceToTime_unit.cc
     CentralHelixClosestApproach_unit.cc
     CentralHelixBField_unit.cc

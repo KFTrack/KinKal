@@ -6,6 +6,7 @@
 # you can regenerate this list easily by running in this directory: ls -1 *.cc
 add_library(Geometry SHARED
   Annulus.cc
+  AxisAlignedBox.cc
   Cylinder.cc
   Disk.cc
   Frustrum.cc
