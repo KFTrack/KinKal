@@ -1,6 +1,7 @@
 
 add_library(MatEnv SHARED
     DetMaterial.cc
+    MaterialSum.cc
     ElmPropObj.cc
     MatDBInfo.cc
     MatElementList.cc

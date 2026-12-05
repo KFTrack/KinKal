@@ -57,6 +57,15 @@ namespace MatEnv {
         return sqrt(energyLossVar(mom,pathlen,mass));
       }
 
+      // all the ionization energy loss moments of a crossing, computed together (the kinematic terms are shared).
+      // Energy losses are negative energy changes, as for the individual functions below
+      struct IonizationMoments {
+        double xi_ = 0.0; // Landau width parameter (MeV)
+        double mpv_ = 0.0; // most probable energy loss
+        double eloss_ = 0.0; // energy loss in the configured mode (see elossMode)
+        double var_ = 0.0; // energy loss variance (Moyal RMS^2, MeV^2)
+      };
+      IonizationMoments ionizationMoments(double mom,double pathlen,double mass) const;
       // ionization energy loss functions using closed-form Moyal calculations, see end of DetMaterial.cc for more information
       double ionizationEnergyLoss(double mom,double pathlen,double mass) const;
       // most probable value of energy loss
@@ -79,6 +88,13 @@ namespace MatEnv {
       double scatterAngleRMS(double mom,double pathlen,double mass) const {
         return sqrt(scatterAngleVar(mom,pathlen,mass));
       }
+      // Lynch-Dahl (NIM B58 (1991) 6) scattering parameters: the characteristic angle^2 chi_c^2 (linear in path length)
+      // and the screening angle^2 chi_a^2. A mixture of materials (or a sequence of crossings) is described by
+      // chi_c^2 = sum_i chi_c^2_i, ln chi_a^2 = sum_i chi_c^2_i ln chi_a^2_i / chi_c^2 (see MaterialSum)
+      double scatterChic2(double mom,double pathlen,double mass) const;
+      double scatterChia2(double mom,double mass) const;
+      // Lynch-Dahl Gaussian variance for the given chi_c^2, chi_a^2 and scattering fraction
+      static double lynchDahlVar(double chic2, double chia2, double scatfrac);
 
       double highlandSigma(double mom,double pathlen, double mass) const;
 
@@ -106,11 +122,20 @@ namespace MatEnv {
       //
       //  functions used to compute energy loss
       //
-      double eloss_xi(double beta,double pathlen) const;
+      // Landau width parameter xi = (K/2)(Z/A)(rho x / beta^2) (MeV)
+      double eloss_xi(double mom,double pathlen,double mass) const;
       double densityCorrection(double bg2) const;
       double shellCorrection(double bg2, double tau) const;
       double moyalMean(double deltap, double xi) const;
     protected:
+      // kinematic terms shared by the ionization energy loss functions
+      struct IonizationKinematics {
+        double beta2_, gamma_, bg2_, tau_, xi_, delta_, sh_;
+      };
+      IonizationKinematics ionizationKinematics(double mom,double pathlen,double mass) const;
+      double xiBeta2(double beta2, double pathlen) const { return _dgev*_za*_density*fabs(pathlen)/beta2; } // Landau xi given beta^2
+      double mpvLoss(IonizationKinematics const& ik) const; // most probable loss (negative)
+      double betheMeanLoss(IonizationKinematics const& ik, double mass) const; // unrestricted Bethe-Bloch mean loss (negative)
       //
       //  Constants used in material calculations
       //
