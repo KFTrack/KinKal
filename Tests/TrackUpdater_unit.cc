@@ -3,9 +3,10 @@
 //  - MetaIterConfig::replaceUpdater replaces a payload of the same type, and payload subclasses are distinct types
 //  - a TrackUpdater in a meta-iteration of the schedule is called exactly once per fit, at the start of that meta-iteration,
 //    with the track and that track's copy of the configuration
-//  - a MaterialScale payload it adds reaches the (Examples) StrawXings, and scales the ionization and radiation energy
-//    losses, their variances, and the scattering variance in ElementXing::materialEffects
+//  - a MaterialScale payload it adds reaches the (Examples) StrawXings, and scales the ionization energy loss, its
+//    variance, and the scattering variance in ElementXing::materialEffects, and leaves the radiation terms unscaled
 //  - without a payload the material effects are bitwise identical to the unscaled sum (DetMaterial::energyLoss etc.)
+//  - MaterialUpdater computes the total-material scale from the track's active crossings and passes it to the xings
 //
 #include "KinKal/Trajectory/LoopHelix.hh"
 #include "KinKal/Trajectory/CentralHelix.hh"
@@ -14,6 +15,7 @@
 #include "KinKal/Fit/Config.hh"
 #include "KinKal/Fit/Track.hh"
 #include "KinKal/Fit/TrackUpdater.hh"
+#include "KinKal/Fit/MaterialUpdater.hh"
 #include "KinKal/Detector/MaterialScale.hh"
 #include "KinKal/Examples/StrawXing.hh"
 #include "KinKal/Examples/SimpleWireHit.hh"
@@ -35,10 +37,9 @@ namespace {
 
   struct OtherScale : public MaterialScale {}; // a distinct payload type
 
-  const MaterialScale testScale{2.0,3.0,1.5,5.0,4.0}; // distinct values, so any mixup of the factors is detected
+  const MaterialScale testScale{2.0,3.0,4.0}; // distinct values, so any mixup of the factors is detected
   bool sameScale(MaterialScale const& a, MaterialScale const& b) {
-    return a.ionization_eloss_ == b.ionization_eloss_ && a.ionization_elossvar_ == b.ionization_elossvar_ &&
-      a.radiation_eloss_ == b.radiation_eloss_ && a.radiation_elossvar_ == b.radiation_elossvar_ && a.scatvar_ == b.scatvar_;
+    return a.ionization_eloss_ == b.ionization_eloss_ && a.ionization_elossvar_ == b.ionization_elossvar_ && a.scatvar_ == b.scatvar_;
   }
   const double updaterTemp(0.0); // temperature of the meta-iteration with the updater
 
@@ -67,7 +68,7 @@ namespace {
   void testConfig() {
     MetaIterConfig miconfig(1.0);
     miconfig.addUpdater(StrawXingConfig(0.3,5.0,10.0,true));
-    miconfig.replaceUpdater(MaterialScale{1.5,1.0,1.0,1.0,1.0});
+    miconfig.replaceUpdater(MaterialScale{1.5,1.0,1.0});
     miconfig.replaceUpdater(testScale);
     check(miconfig.nUpdaters() == 2,"replaceUpdater replaces a payload of the same type");
     auto const* mscale = miconfig.findUpdater<MaterialScale>();
@@ -104,8 +105,8 @@ namespace {
     double E = ref.energy(), mom = ref.momentum(), mass = ref.mass();
     double dE(0.0), dEVar(0.0), scatvar(0.0);
     for(auto const& mx : xing.matXings()){
-      dE += ms.ionization_eloss_*mx.dmat_.ionizationEnergyLoss(mom,mx.plen_,mass) + ms.radiation_eloss_*mx.dmat_.radiationEnergyLoss(mom,mx.plen_,mass);
-      dEVar += ms.ionization_elossvar_*mx.dmat_.ionizationEnergyLossVar(mom,mx.plen_,mass) + ms.radiation_elossvar_*mx.dmat_.radiationEnergyLossVar(mom,mx.plen_,mass);
+      dE += ms.ionization_eloss_*mx.dmat_.ionizationEnergyLoss(mom,mx.plen_,mass) + mx.dmat_.radiationEnergyLoss(mom,mx.plen_,mass);
+      dEVar += ms.ionization_elossvar_*mx.dmat_.ionizationEnergyLossVar(mom,mx.plen_,mass) + mx.dmat_.radiationEnergyLossVar(mom,mx.plen_,mass);
       scatvar += ms.scatvar_*mx.dmat_.scatterAngleVar(mom,mx.plen_,mass);
     }
     double dmdE = E/mom;
@@ -205,7 +206,7 @@ namespace {
       }
       check(nactive > 0,elabel + " has active material xings");
       if(mass < 1.0)
-        check(radloss < 0.0 && radvar > 0.0,elabel + " electron radiation terms present, so their scales are tested");
+        check(radloss < 0.0 && radvar > 0.0,elabel + " electron radiation terms present, and tested to be unscaled");
       else
         check(radloss == 0.0 && radvar == 0.0,elabel + " no muon radiation terms");
       check(scaledefault,elabel + " reference fit xings have the default scale");
@@ -240,10 +241,80 @@ namespace {
   }
 }
 
+namespace {
+  // MaterialUpdater that records the scale it passes in the configuration
+  template <class KTRAJ> class RecordingMaterialUpdater : public MaterialUpdater<KTRAJ> {
+    public:
+      using MaterialUpdater<KTRAJ>::MaterialUpdater;
+      void update(Track<KTRAJ> const& track, MetaIterConfig& miconfig) const override {
+        MaterialUpdater<KTRAJ>::update(track,miconfig);
+        auto const* ms = miconfig.findUpdater<MaterialScale>();
+        found_ = ms != nullptr;
+        if(found_) scale_ = *ms;
+        ++ncalls_;
+      }
+      mutable MaterialScale scale_;
+      mutable bool found_ = false;
+      mutable unsigned ncalls_ = 0;
+  };
+
+  void testMaterialUpdater(double mass, std::string const& label) {
+    using KTRAJ = LoopHelix;
+    DVEC sigmas(0.5, 0.5, 0.5, 0.5, 0.005, 0.5);
+    UniformBFieldMap bfield(VEC3(0.0,0.0,1.0));
+    KKTest::ToyMC<KTRAJ> toy(bfield,105.0,-1,3000.0,123421,40,true,true,0.25,mass);
+    toy.setTolerance(1.0e-5);
+    MaterialUpdaterConfig muconfig;
+    auto updater = std::make_shared<RecordingMaterialUpdater<KTRAJ>>(muconfig);
+    MaterialUpdaterConfig bigconfig; bigconfig.minxings_ = 100000;
+    auto bigupdater = std::make_shared<RecordingMaterialUpdater<KTRAJ>>(bigconfig);
+    Config config = fitConfig(updater);
+    Config bigcfg = fitConfig(bigupdater);
+    unsigned ntested(0);
+    for(unsigned ievt=0; ievt < 10 && ntested < 3; ++ievt){
+      typename KKTest::ToyMC<KTRAJ>::HITCOL hits;
+      typename KKTest::ToyMC<KTRAJ>::EXINGCOL xings;
+      ParticleTrajectory<KTRAJ> tptraj;
+      toy.simulateParticle(tptraj,hits,xings,true);
+      double tmid = tptraj.range().mid();
+      auto const& midhel = tptraj.nearestPiece(tmid);
+      KTRAJ seed(midhel.position4(tmid),midhel.momentum4(tmid),midhel.charge(),bfield.fieldVect(midhel.position3(tmid)),
+          TimeRange(hits.front()->time(),hits.back()->time()));
+      toy.createSeed(seed,sigmas,10.0);
+      Track<KTRAJ> trk(config,bfield,seed,hits,xings);
+      if(!trk.fitStatus().usable()) continue;
+      ++ntested;
+      std::string elabel = label + " MaterialUpdater event " + std::to_string(ievt);
+      auto const& ms = updater->scale_;
+      check(updater->found_,elabel + " payload set");
+      // many thin crossings: the total MPV + 0.62 xi_T exceeds the sum of the Moyal means, the total width exceeds the
+      // quadrature sum of the widths, and the Lynch-Dahl total scattering exceeds the sum
+      check(ms.ionization_eloss_ > 1.0 && ms.ionization_elossvar_ > 1.0 && ms.scatvar_ > 1.0,elabel + " scale factors > 1");
+      bool same(true);
+      for(auto const& exing : trk.exings()) same &= sameScale(exing->materialScale(),ms);
+      check(same,elabel + " xings have the updater scale");
+      // the scale is that of the material summary of the track
+      MaterialSummary summary;
+      auto rescale = updater->materialScale(trk,config.schedule_.back(),summary);
+      auto rescale2 = MaterialUpdater<KTRAJ>::materialScale(summary,muconfig);
+      check(sameScale(rescale,rescale2),elabel + " static scale");
+      check(summary.nxings_ > muconfig.minxings_ && summary.scatfrac_ > 0.0 && summary.scatfrac_ < 1.0,elabel + " summary");
+      check(std::fabs(rescale.ionization_eloss_/ms.ionization_eloss_-1.0) < 0.05,elabel + " scale stable");
+      // too few crossings: default scale
+      Track<KTRAJ> bigtrk(bigcfg,bfield,seed,hits,xings);
+      check(bigupdater->found_ && bigupdater->scale_.isDefault(),elabel + " default scale below minxings");
+      if(ntested == 1) std::cout << elabel << " nxings " << summary.nxings_ << " xi_T " << summary.matsum_.xi() << " : " << ms << std::endl;
+    }
+    check(ntested == 3,label + " MaterialUpdater has 3 usable fits in 10 events");
+  }
+}
+
 int main(int, char**) {
   testConfig();
   testFit(0.511,"electron");
   testFit(105.66,"muon");
+  testMaterialUpdater(0.511,"electron");
+  testMaterialUpdater(105.66,"muon");
   std::cout << (nfail == 0 ? "TrackUpdater test passed" : "TrackUpdater test FAILED: " + std::to_string(nfail) + " checks") << std::endl;
   return nfail == 0 ? 0 : 1;
 }

@@ -114,10 +114,12 @@ namespace KinKal {
     double mass = referenceTrajectory().mass();
     // loop over individual materials and accumulate their effects
     double dE(0.0), dEVar(0.0), scatvar(0.0);
-    // ionization, radiation and scattering are scaled separately (see MaterialScale); the default scale changes nothing
+    // ionization and scattering are scaled separately (see MaterialScale); the default scale changes nothing.
+    // The truncated radiation mean and variance are additive over crossings, so they aren't scaled
     for(auto const& mxing : matXings()){
-      dE += mscale_.ionization_eloss_*mxing.dmat_.ionizationEnergyLoss(mom,mxing.plen_,mass) + mscale_.radiation_eloss_*mxing.dmat_.radiationEnergyLoss(mom,mxing.plen_,mass);
-      dEVar += mscale_.ionization_elossvar_*mxing.dmat_.ionizationEnergyLossVar(mom,mxing.plen_,mass) + mscale_.radiation_elossvar_*mxing.dmat_.radiationEnergyLossVar(mom,mxing.plen_,mass);
+      auto im = mxing.dmat_.ionizationMoments(mom,mxing.plen_,mass);
+      dE += mscale_.ionization_eloss_*im.eloss_ + mxing.dmat_.radiationEnergyLoss(mom,mxing.plen_,mass);
+      dEVar += mscale_.ionization_elossvar_*im.var_ + mxing.dmat_.radiationEnergyLossVar(mom,mxing.plen_,mass);
       scatvar += mscale_.scatvar_*mxing.dmat_.scatterAngleVar(mom,mxing.plen_,mass);
     }
     // convert energy change to change in momentum

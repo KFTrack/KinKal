@@ -3,10 +3,12 @@
 //
 #include "KinKal/MatEnv/MatDBInfo.hh"
 #include "KinKal/MatEnv/DetMaterial.hh"
+#include "KinKal/MatEnv/MaterialSum.hh"
 #include "KinKal/MatEnv/SimpleFileFinder.hh"
 
 #include <iostream>
 #include <cstdio>
+#include <iomanip>
 #include <iostream>
 #include <getopt.h>
 #include <memory>
@@ -125,8 +127,7 @@ int main(int argc, char **argv) {
       printf("  %10s %12s %12s %12s %14s\n","p[MeV/c]","MPV","moyalmean","bethemean","dispatched");
       double testmom[6] = {100.,300.,1000.,3000.,10000.,30000.};
       for(double tp : testmom){
-        double beta = DetMaterial::particleBeta(tp,pmass);
-        double xi   = dmc->eloss_xi(beta, slab);
+        double xi   = dmc->eloss_xi(tp, slab, pmass);
         double mpvv = dmc->ionizationEnergyLossMPV(tp, slab, pmass);
         double moyv = dmc->moyalMean(mpvv, xi);
         double betv = dmc->ionizationEnergyLossBetheMean(tp, slab, pmass);
@@ -136,6 +137,67 @@ int main(int argc, char **argv) {
     }
     cout << "==========================================================\n" << endl;
     // ---- end issue #221 testbench ----
+
+    // truncated bremsstrahlung moments: photon emission below the cutoff y = k/E < ymax is a compound Poisson process,
+    // so both the mean and the variance of the radiated energy are linear in the path length (in radiation lengths),
+    // with coefficients the integrals of y and y^2 times the low-y photon spectrum (4/3 - 4y/3 + y^2)/y
+    {
+      double ymax = dmconf.ebrehmsfrac_;
+      double cmean = 4.0*ymax/3.0 - 2.0*pow(ymax,2)/3.0 + pow(ymax,3)/3.0;
+      double cvar = 2.0*pow(ymax,2)/3.0 - 4.0*pow(ymax,3)/9.0 + pow(ymax,4)/4.0;
+      double rmom(100.0), rlen(thickness);
+      double emass = DetMaterial::e_mass_;
+      double loss1 = dmat->radiationEnergyLoss(rmom,rlen,emass);
+      double loss2 = dmat->radiationEnergyLoss(rmom,2*rlen,emass);
+      double var1 = dmat->radiationEnergyLossVar(rmom,rlen,emass);
+      double var2 = dmat->radiationEnergyLossVar(rmom,2*rlen,emass);
+      double x0frac = dmat->radiationFraction(rlen);
+      auto close = [](double a, double b){ return fabs(a-b) <= 1e-10*std::max(fabs(a),fabs(b)); };
+      bool ok = close(loss1,-rmom*x0frac*cmean) && close(var1,rmom*rmom*x0frac*cvar) &&
+        close(loss2,2*loss1) && close(var2,2*var1) &&
+        dmat->radiationEnergyLoss(rmom,rlen,105.66) == 0.0 && dmat->radiationEnergyLossVar(rmom,rlen,105.66) == 0.0;
+      cout << "radiation moments for " << rlen << " mm (" << x0frac << " X0), p = " << rmom << " MeV/c, ymax " << ymax
+        << ": mean " << loss1 << " MeV, sigma " << sqrt(var1) << " MeV " << (ok ? "OK" : "FAILED") << endl;
+      if(!ok){
+        cout << "radiation moments failed: expected mean " << -rmom*x0frac*cmean << " var " << rmom*rmom*x0frac*cvar
+          << " got " << loss1 << " " << var1 << "; 2x path " << loss2 << " " << var2 << endl;
+        exit(EXIT_FAILURE);
+      }
+    }
+
+    // MaterialSum: for N equal slabs of one material the Landau convolution MPV and the Lynch-Dahl mixture variance of
+    // the sum are those of the total thickness; the moments must agree with the individual DetMaterial functions
+    {
+      double smom(100.0), slen(thickness);
+      unsigned nslab(10);
+      double dn(nslab);
+      auto im = dmat->ionizationMoments(smom,slen,pmass);
+      auto close = [](double a, double b){ return fabs(a-b) <= 1e-10*std::max(fabs(a),fabs(b)); };
+      bool ok = close(im.mpv_,dmat->ionizationEnergyLossMPV(smom,slen,pmass)) &&
+        close(im.eloss_,dmat->ionizationEnergyLoss(smom,slen,pmass)) &&
+        close(im.var_,dmat->ionizationEnergyLossVar(smom,slen,pmass)) &&
+        close(im.xi_,dmat->eloss_xi(smom,slen,pmass));
+      MaterialSum msum;
+      for(unsigned islab=0;islab<nslab;++islab) msum.add(*dmat,smom,slen,pmass);
+      double mpvtot = -dmat->ionizationEnergyLossMPV(smom,dn*slen,pmass);
+      double scattot = dmat->scatterAngleVar(smom,dn*slen,pmass);
+      ok = ok && msum.nXings() == nslab && close(msum.xi(),dn*im.xi_) && close(msum.sumMPV(),-dn*im.mpv_) &&
+        close(msum.sumELoss(),-dn*im.eloss_) && close(msum.sumELossVar(),dn*im.var_) &&
+        close(msum.sumScatterVar(),dn*dmat->scatterAngleVar(smom,slen,pmass)) &&
+        close(msum.landauMPV(),mpvtot) && close(msum.scatterVar(dmat->scatterFraction()),scattot);
+      cout << "MaterialSum of " << nslab << " x " << slen << " mm, p = " << smom << " MeV/c: Landau MPV " << msum.landauMPV()
+        << " (sum " << msum.sumMPV() << ") MeV, scattering sigma " << sqrt(msum.scatterVar(dmat->scatterFraction()))
+        << " (sum " << sqrt(msum.sumScatterVar()) << ") " << (ok ? "OK" : "FAILED") << endl;
+      if(!ok){
+        cout << std::setprecision(17) << "MaterialSum failed: moments " << im.mpv_ << " " << dmat->ionizationEnergyLossMPV(smom,slen,pmass)
+          << " " << im.eloss_ << " " << dmat->ionizationEnergyLoss(smom,slen,pmass) << " " << im.var_ << " " << dmat->ionizationEnergyLossVar(smom,slen,pmass)
+          << " " << im.xi_ << " " << dmat->eloss_xi(smom,slen,pmass) << "; sums " << msum.nXings() << " " << msum.xi()/nslab
+          << " " << msum.sumMPV()/nslab << " " << msum.sumELoss()/nslab << " " << msum.sumELossVar()/nslab << " " << msum.sumScatterVar()/nslab
+          << " " << dmat->scatterAngleVar(smom,slen,pmass) << "; Landau MPV " << msum.landauMPV() << " expected " << mpvtot
+          << " scatter var " << msum.scatterVar(dmat->scatterFraction()) << " expected " << scattot << endl;
+        exit(EXIT_FAILURE);
+      }
+    }
 
     unsigned nstep(100);
     double momstep = (momend-momstart)/(nstep-1);

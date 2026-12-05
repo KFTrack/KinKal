@@ -81,7 +81,9 @@ namespace MatEnv {
     double ymax = dmconf.ebrehmsfrac_;
     // energy loss through 1 radiation length of this material
     _erad = (_density/_radthick)*(4.0*ymax/3.0 -2.0*pow(ymax,2)/3.0 + pow(ymax,3)/3.0); // energy loss per radiation length per MeV
-    _eradvar = pow(_density/_radthick,2)*(2.0*pow(ymax,2)/3.0 - 4.0*pow(ymax,3)/9.0 + pow(ymax,4)/4.0); // energy variance per (rad length per MeV)^2
+    // photon emission is a compound Poisson process, so the variance of the energy radiated below the cutoff is the
+    // integral of y^2 times the photon spectrum, and is linear in the path length (in radiation lengths), like the mean
+    _eradvar = (_density/_radthick)*(2.0*pow(ymax,2)/3.0 - 4.0*pow(ymax,3)/9.0 + pow(ymax,4)/4.0); // energy variance per radiation length per MeV^2
   }
 
   DetMaterial::~DetMaterial()
@@ -93,24 +95,35 @@ namespace MatEnv {
   //  Multiple scattering function
   //
   double DetMaterial::scatterAngleVar(double mom, double pathlen,double mass) const {
-    if(mom>0.0){
-      double beta = particleBeta(mom,mass);
-      // DNB 20/1/2011  Updated to use Dahl-Lynch formula from  NIMB58 (1991)
-      double invmom2 = 1.0/pow(mom,2);
-      double invb2 = 1.0/pow(beta,2);
-      // convert to path in gm/cm^2!!!
-      double path = fabs(pathlen)*_density;
-      double chic2 = _chic2*path*invb2*invmom2;
-      double chia2 = _chia2_1*(1.0 + _chia2_2*invb2)*invmom2;
-      double omega = chic2/chia2;
-      double vfactor = 0.5/(1-_scatterfrac);
-      double v = vfactor*omega;
-      double sig2factor = 1.0/(1+_scatterfrac*_scatterfrac);
-      double sig2 = sig2factor*chic2*( (1+v)*log(1+v)/v - 1);
-      // protect against underflow
-      return std::max(0.0,sig2);
-    } else
+    // DNB 20/1/2011  Updated to use Dahl-Lynch formula from  NIMB58 (1991)
+    if(mom>0.0)
+      return lynchDahlVar(scatterChic2(mom,pathlen,mass),scatterChia2(mom,mass),_scatterfrac);
+    else
       return 1.0; // 'infinite' scattering
+  }
+
+  double DetMaterial::scatterChic2(double mom, double pathlen, double mass) const {
+    double invmom2 = 1.0/pow(mom,2);
+    double invb2 = 1.0/pow(particleBeta(mom,mass),2);
+    double path = fabs(pathlen)*_density; // path in gm/cm^2
+    return _chic2*path*invb2*invmom2;
+  }
+
+  double DetMaterial::scatterChia2(double mom, double mass) const {
+    double invmom2 = 1.0/pow(mom,2);
+    double invb2 = 1.0/pow(particleBeta(mom,mass),2);
+    return _chia2_1*(1.0 + _chia2_2*invb2)*invmom2;
+  }
+
+  double DetMaterial::lynchDahlVar(double chic2, double chia2, double scatfrac) {
+    if(chic2 <= 0.0 || chia2 <= 0.0) return 0.0;
+    double omega = chic2/chia2;
+    double vfactor = 0.5/(1-scatfrac);
+    double v = vfactor*omega;
+    double sig2factor = 1.0/(1+scatfrac*scatfrac);
+    double sig2 = sig2factor*chic2*( (1+v)*log(1+v)/v - 1);
+    // protect against underflow
+    return std::max(0.0,sig2);
   }
 
   double DetMaterial::energyLoss(double mom,double pathlen,double mass) const {
@@ -125,21 +138,28 @@ namespace MatEnv {
     return retval;
   }
 
-  double DetMaterial::ionizationEnergyLoss(double mom, double pathlen, double mass) const {
-    if(mom>0.0){
-      double beta  = particleBeta(mom,mass) ;
-      double xi = eloss_xi(beta, pathlen);
-      double deltap = ionizationEnergyLossMPV(mom,pathlen,mass);
-      //if using mean calculated from the Moyal Dist. Approx: (see end of file for more information)
-      if(_elossmode == moyalmean) {
-        return moyalMean(deltap, xi);
-      } else if(_elossmode == bethemean) {
-        //unrestricted Bethe-Bloch mean (full loss including energy carried off by delta-rays), see end of file
-        return ionizationEnergyLossBetheMean(mom, pathlen, mass);
-      } else
-        return deltap;
-    } else
-      return 0.0;
+  DetMaterial::IonizationKinematics DetMaterial::ionizationKinematics(double mom, double pathlen, double mass) const {
+    IonizationKinematics ik;
+    double beta  = particleBeta(mom,mass) ;
+    ik.gamma_ = particleGamma(mom,mass) ;
+    ik.beta2_ = beta*beta ;
+    ik.bg2_ = ik.beta2_*(ik.gamma_*ik.gamma_) ; // (beta*gamma)^2
+    ik.tau_ = ik.gamma_-1;
+    ik.xi_ = xiBeta2(ik.beta2_, pathlen); // (K/2)(Z/A)(rho x / beta^2)
+    ik.delta_ = densityCorrection(ik.bg2_); // density correction
+    ik.sh_ = shellCorrection(ik.bg2_, ik.tau_); // shell correction
+    return ik;
+  }
+
+  //Most probable energy loss from https://pdg.lbl.gov/2019/reviews/rpp2018-rev-passage-particles-matter.pdf
+  double DetMaterial::mpvLoss(IonizationKinematics const& ik) const {
+    static const double j = 0.200 ;
+    double deltap = log(2.*e_mass_*ik.bg2_/_eexc) + log(ik.xi_/_eexc);
+    deltap -= ik.beta2_ ;
+    deltap += j ;
+    deltap -= ik.delta_ + ik.sh_ ;
+    deltap *= -ik.xi_ ; // This is the most probable energy loss
+    return deltap;
   }
 
   //Unrestricted Bethe-Bloch MEAN ionization energy loss (PDG RPP eq. 34.5), NOT the most-probable value.
@@ -148,63 +168,52 @@ namespace MatEnv {
   //multiplied by the traversed grammage rho*x becomes
   //  <dE> = xi [ ln(2 me c^2 beta^2 gamma^2 / I) + ln(Tmax / I) - 2 beta^2 - delta - 2 sh ],
   //where Tmax is the maximum single-collision energy transfer, delta the density-effect correction and sh the
-  //shell correction (the same terms ionizationEnergyLossMPV uses). Unlike the MPV this is additive in path
+  //shell correction (the same terms the MPV uses). Unlike the MPV this is additive in path
   //length, so integrating it over sub-steps of a decelerating track yields an unbiased mean.
-  double DetMaterial::ionizationEnergyLossBetheMean(double mom, double pathlen, double mass) const {
+  double DetMaterial::betheMeanLoss(IonizationKinematics const& ik, double mass) const {
+    // maximum kinetic energy transferable to a free electron in a single collision (PDG RPP eq. 34.4)
+    double Tmax  = 2.*e_mass_*ik.bg2_ / (1. + 2.*ik.gamma_*e_mass_/mass + (e_mass_/mass)*(e_mass_/mass)) ;
+    double meanloss = log(2.*e_mass_*ik.bg2_/_eexc) + log(Tmax/_eexc) - 2.*ik.beta2_ - ik.delta_ - 2.*ik.sh_ ;
+    meanloss *= -ik.xi_ ; // sign convention: energy loss is returned as a NEGATIVE energy change
+    return meanloss;
+  }
+
+  DetMaterial::IonizationMoments DetMaterial::ionizationMoments(double mom, double pathlen, double mass) const {
+    IonizationMoments im;
     if(mom>0.0){
-      //taking positive lengths
-      pathlen = fabs(pathlen) ;
-      double beta  = particleBeta(mom,mass) ;
-      double gamma = particleGamma(mom,mass) ;
-      double beta2 = beta*beta ;
-      double bg2   = beta2*gamma*gamma ;                 // (beta*gamma)^2
-      double tau   = gamma - 1 ;
-      double xi    = eloss_xi(beta, pathlen);            // (K/2)(Z/A)(rho x / beta^2)
-      // maximum kinetic energy transferable to a free electron in a single collision (PDG RPP eq. 34.4)
-      double Tmax  = 2.*e_mass_*bg2 / (1. + 2.*gamma*e_mass_/mass + (e_mass_/mass)*(e_mass_/mass)) ;
-      // density-effect and shell corrections (identical to ionizationEnergyLossMPV)
-      double delta = densityCorrection(bg2);
-      double sh    = shellCorrection(bg2, tau);
-      double meanloss = log(2.*e_mass_*bg2/_eexc) + log(Tmax/_eexc) - 2.*beta2 - delta - 2.*sh ;
-      meanloss *= -xi ; // sign convention: energy loss is returned as a NEGATIVE energy change
-      return meanloss;
-    } else
+      auto ik = ionizationKinematics(mom,pathlen,mass);
+      im.xi_ = ik.xi_;
+      im.mpv_ = mpvLoss(ik);
+      //configured loss: see end of file for more information
+      if(_elossmode == moyalmean)
+        im.eloss_ = moyalMean(im.mpv_, im.xi_);
+      else if(_elossmode == bethemean)
+        im.eloss_ = betheMeanLoss(ik,mass);
+      else
+        im.eloss_ = im.mpv_;
+      //Moyal variance, from https://reference.wolfram.com/language/ref/MoyalDistribution.html
+      constexpr static double pisqrt2 = M_PI/M_SQRT2 ;
+      double mrms = pisqrt2 * im.xi_;
+      im.var_ = mrms*mrms;
+    }
+    return im;
+  }
+
+  double DetMaterial::ionizationEnergyLoss(double mom, double pathlen, double mass) const {
+    return ionizationMoments(mom,pathlen,mass).eloss_;
+  }
+
+  double DetMaterial::ionizationEnergyLossBetheMean(double mom, double pathlen, double mass) const {
+    if(mom>0.0)
+      return betheMeanLoss(ionizationKinematics(mom,pathlen,mass),mass);
+    else
       return 0.0;
   }
 
-  //Most probable energy loss from https://pdg.lbl.gov/2019/reviews/rpp2018-rev-passage-particles-matter.pdf
   double DetMaterial::ionizationEnergyLossMPV(double mom, double pathlen, double mass) const {
-    if(mom>0.0){
-      //taking positive lengths
-      pathlen = fabs(pathlen) ;
-
-      // New energy loss implementation
-      double gamma2,beta2,bg2,delta, deltap, sh, xi;
-      double beta  = particleBeta(mom,mass) ;
-      double gamma = particleGamma(mom,mass) ;
-      double j = 0.200 ;
-      double tau = gamma-1;
-
-      // most probable energy loss function
-      beta2 = beta*beta ;
-      gamma2 = gamma*gamma ;
-      bg2 = beta2*gamma2 ;
-      xi = eloss_xi(beta, pathlen);
-
-      deltap = log(2.*e_mass_*bg2/_eexc) + log(xi/_eexc);
-      deltap -= beta2 ;
-      deltap += j ;
-
-      //// density correction
-      delta = densityCorrection(bg2);
-
-      //// shell correction
-      sh = shellCorrection(bg2, tau);
-
-      deltap -= delta + sh ;
-      deltap *= -xi ; // This is the most probable energy loss
-      return deltap;
-    } else
+    if(mom>0.0)
+      return mpvLoss(ionizationKinematics(mom,pathlen,mass));
+    else
       return 0.0;
   }
 
@@ -215,7 +224,7 @@ namespace MatEnv {
     double retval(0.0);
     static const double small(1e-3);
     if(fabs(mass-e_mass_)<small){ // crude test to select electrons; should be replaced by a propoer particle enum TODO
-      retval = -mom*pathlen*_erad;
+      retval = -mom*fabs(pathlen)*_erad;
     }
     return retval;
   }
@@ -223,7 +232,7 @@ namespace MatEnv {
     double retval(0.0);
     static const double small(1e-3);
     if(fabs(mass-e_mass_)<small){ // crude test to select electrons; should be replaced by a propoer particle enum TODO
-      retval = pow(mom*pathlen,2)*_eradvar;
+      retval = mom*mom*fabs(pathlen)*_eradvar;
     }
     return retval;
   }
@@ -296,22 +305,18 @@ namespace MatEnv {
 
   double DetMaterial::ionizationEnergyLossRMS(double mom,double pathlen,double mass) const {
     if(mom>0.0){
-      //taking positive lengths
-      pathlen = fabs(pathlen) ;
-      double beta = particleBeta(mom, mass) ;
-      double moyalsigma = eloss_xi(beta, pathlen);
       //forming the Moyal RMS
       constexpr static double pisqrt2 = M_PI/M_SQRT2 ; //constant that is used to calculate the Moyal closed-form RMS: pi/sqrt(2), approx.
-      double mrms = pisqrt2 * moyalsigma ; //from https://reference.wolfram.com/language/ref/MoyalDistribution.html
-      return mrms;
+      return pisqrt2 * eloss_xi(mom, pathlen, mass) ; //from https://reference.wolfram.com/language/ref/MoyalDistribution.html
     } else {
       return 0.0 ;
     }
   }
 
 
-  double DetMaterial::eloss_xi(double beta,double pathlen) const{
-    return _dgev*_za*_density*fabs(pathlen)/pow(beta,2);
+  double DetMaterial::eloss_xi(double mom,double pathlen,double mass) const{
+    double beta = particleBeta(mom,mass);
+    return xiBeta2(beta*beta,pathlen);
   }
 
   void DetMaterial::print(ostream& os) const {
