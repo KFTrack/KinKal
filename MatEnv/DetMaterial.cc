@@ -81,11 +81,11 @@ namespace MatEnv {
     // effective cutoff applied by track reconstruction is not a sharp cut in y (see DetMaterialConfig)
     double ymax = dmconf.ebrehmsfrac_mean_;
     // energy loss through 1 radiation length of this material
-    _erad = (_density/_radthick)*(4.0*ymax/3.0 -2.0*pow(ymax,2)/3.0 + pow(ymax,3)/3.0); // energy loss per radiation length per MeV
+    _erad = (_density/_radthick)*(4.0*ymax/3.0 -2.0*pow(ymax,2)/3.0 + pow(ymax,3)/3.0); // energy loss per radiation length (mm^-1)
     // photon emission is a compound Poisson process, so the variance of the energy radiated below the cutoff is the
     // integral of y^2 times the photon spectrum, and is linear in the path length (in radiation lengths), like the mean
     double yvmax = dmconf.ebrehmsfrac_var_;
-    _eradvar = (_density/_radthick)*(2.0*pow(yvmax,2)/3.0 - 4.0*pow(yvmax,3)/9.0 + pow(yvmax,4)/4.0); // energy variance per radiation length per MeV^2
+    _eradvar = (_density/_radthick)*(2.0*pow(yvmax,2)/3.0 - 4.0*pow(yvmax,3)/9.0 + pow(yvmax,4)/4.0); // energy variance per radiation length (mm^-1)
   }
 
   DetMaterial::~DetMaterial()
@@ -116,7 +116,9 @@ namespace MatEnv {
     double invb2 = 1.0/pow(particleBeta(mom,mass),2);
     return _chia2_1*(1.0 + _chia2_2*invb2)*invmom2;
   }
-
+ // From Lynch-Dahl NIM B58 (1991) 6, eqs. 7: returns the variance (rad^2) of the projected (planar) scattering angle. That pub unfortunately
+ // uses the symbol 'sigma' for the variance, which can be confusing. In this code define variance as sigma^2:
+ // sigma^2 = chi_c^2/(1+F^2) [ (1+v)/v ln(1+v) - 1 ], v = Omega/(2(1-F)), Omega = chi_c^2/chi_a^2
   double DetMaterial::lynchDahlVar(double chic2, double chia2, double scatfrac) {
     if(chic2 <= 0.0 || chia2 <= 0.0) return 0.0;
     double omega = chic2/chia2;
@@ -354,10 +356,7 @@ namespace MatEnv {
   //'bethemean' returns the unrestricted Bethe-Bloch MEAN (ionizationEnergyLossBetheMean): the full mean energy loss including the energy carried away by energetic delta-rays. The Moyal/MPV values track only the locally-deposited (restricted) loss, whose dE/dx saturates at the Fermi plateau; the unrestricted mean keeps rising (the relativistic rise), so for a thick absorber it is the correct estimate of the momentum the particle actually loses. It is additive in path length (integrable over sub-steps), whereas the MPV is not. See PDG RPP 'Passage of particles through matter' eqs. 34.4-34.5.
   //reference for Moyal dist.: Theory of Ionization Fluctuation by J. E. Moyal, Phil. Mag. 46 (1955) 263
   //more useful references: https://reference.wolfram.com/language/ref/MoyalDistribution.html, http://www.stat.rice.edu/~dobelman/textfiles/DistributionsHandbook.pdf, and https://arxiv.org/pdf/1702.06655.pdf
-
-  //Information about Radiative Energy Losses:
-
-  //Since radiative energy losses have a highly non-Gaussian distribution in thin materials such as the tracker, we do not correct for average radiative energy loss here. The most probable energy loss value is 0 with a long tail, and rare electrons with high radiative losses would be rejected by the filter anyways due to failed or poor fitting. We do not want to overcorrect most electrons with 0 radiative loss.
+  //Radiative energy loss effects for electrons are handled in dedicated functions, independent of the Moyal (ionization) energy loss functions.
   //Useful reference which expands on this (sections 2.2, 2.3): Matthews, J. L., D. J. S. Findlay, and R. O. Owens. "The distribution of electron energy losses in thin absorbers." Nuclear Instruments and Methods 180.2-3 (1981): 573-579.
 
 }
