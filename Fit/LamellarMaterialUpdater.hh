@@ -10,20 +10,19 @@
 //
 //   ionization_eloss_    = E_T / sum_i E_i,  E_T = MPV_T + k_loc xi_T,  MPV_T = sum_i [MPV_i + xi_i ln(xi_T/xi_i)]  (Landau convolution)
 //   ionization_elossvar_ = (k_w xi_T)^2 / sum_i Var_i
-//   scatvar_             = sigma^2_LD(total; F_T) / sum_i sigma^2_LD(i; F_i)
+//   scatvar_             = sigma^2_LD(total) / sum_i sigma^2_LD(i)
 //
 //  where xi is the Landau width parameter (DetMaterial::eloss_xi), MPV_i, E_i and Var_i the per-crossing ionization most
 //  probable value, configured energy loss and variance, and sigma^2_LD the Lynch-Dahl scattering variance, with the total
-//  material described by the Lynch-Dahl mixture rule (see MatEnv/MaterialSum.hh), and F_T the scattering fraction used
-//  for the total. k_loc = 0 gives the total-thickness MPV, k_loc = 0.5772+ln2 the total-thickness Moyal mean, k_loc = 0.62
+//  material described by the Lynch-Dahl mixture rule (see MatEnv/MaterialSum.hh), all with the same scattering fraction
+//  F (MatEnv::DetMaterialConfig::scatterfrac_). k_loc = 0 gives the total-thickness MPV, k_loc = 0.5772+ln2 the total-thickness Moyal mean, k_loc = 0.62
 //  the mean of a Gaussian fit to the Landau core; k_w = 1.72 is the sigma of that fit (FWHM = 4.02 xi).
 //  The (truncated) radiation energy loss mean and variance are additive, so are not scaled.
 //
 //  The scale is stored as a SCALE (LamellarMaterialScale or a subclass) payload in the track's copy of the meta-iteration
 //  configuration; the ElementXings that read that payload type (ElementXing::findMaterialScale<SCALE>) apply it.
 //  If fewer than minxings_ crossings are selected the scale is the default (no scaling).
-//  Subclasses select the crossings and the scattering fraction of the total by overriding materialXings and scatterFraction;
-//  by default all active crossings with material are used, with the scattering fraction of the first selected material.
+//  Subclasses select the crossings by overriding materialXings; by default all active crossings with material are used.
 //
 #include "KinKal/Fit/TrackUpdater.hh"
 #include "KinKal/Fit/LamellarMaterialUpdaterConfig.hh"
@@ -40,9 +39,8 @@ namespace KinKal {
   // summary of the selected layered material crossed by a track
   struct LamellarMaterialSummary {
     unsigned nxings_ = 0; // number of selected element crossings
-    double scatfrac_ = -1.0; // scattering fraction used for the total material
     MatEnv::MaterialSum matsum_; // sums over the material crossings of the selected element crossings
-    double totalScatterVar() const { return matsum_.scatterVar(scatfrac_); } // Lynch-Dahl variance of the total
+    double totalScatterVar() const { return matsum_.scatterVar(); } // Lynch-Dahl variance of the total
   };
 
   template <class KTRAJ, class SCALE=LamellarMaterialScale> class LamellarMaterialUpdater : public TrackUpdater<KTRAJ> {
@@ -59,8 +57,6 @@ namespace KinKal {
       // select an element crossing: return its material crossings, or nullptr to skip it. buffer can hold material
       // crossings computed for the selection (for instance for a crossing not yet updated). The default selects active crossings
       virtual MaterialXingCol const* materialXings(EXING const& exing, MetaIterConfig const& miconfig, MaterialXingCol& buffer) const;
-      // scattering fraction of the total material, called for the first selected element crossing with its material crossings
-      virtual double scatterFraction(EXING const& exing, MaterialXingCol const& mxings) const;
     private:
       LamellarMaterialUpdaterConfig config_;
   };
@@ -68,10 +64,6 @@ namespace KinKal {
   template <class KTRAJ, class SCALE> MaterialXingCol const* LamellarMaterialUpdater<KTRAJ,SCALE>::materialXings(EXING const& exing,
       MetaIterConfig const&, MaterialXingCol&) const {
     return exing.active() ? &exing.matXings() : nullptr;
-  }
-
-  template <class KTRAJ, class SCALE> double LamellarMaterialUpdater<KTRAJ,SCALE>::scatterFraction(EXING const&, MaterialXingCol const& mxings) const {
-    return mxings.front().dmat_.scatterFraction();
   }
 
   template <class KTRAJ, class SCALE> SCALE LamellarMaterialUpdater<KTRAJ,SCALE>::materialScale(LamellarMaterialSummary const& summary, LamellarMaterialUpdaterConfig const& config) {
@@ -97,7 +89,6 @@ namespace KinKal {
       buffer.clear();
       auto const* mxings = materialXings(*exing,miconfig,buffer);
       if(mxings == nullptr || mxings->empty()) continue;
-      if(summary.nxings_ == 0) summary.scatfrac_ = scatterFraction(*exing,*mxings);
       ++summary.nxings_;
       auto const& ref = exing->referenceTrajectory();
       double mom = ref.momentum(), mass = ref.mass();
@@ -116,7 +107,7 @@ namespace KinKal {
       std::cout << "LamellarMaterialUpdater meta-iteration temperature " << miconfig.temperature() << " nxings " << summary.nxings_
         << " xi_T " << ms.xi() << " sum MPV " << ms.sumMPV() << " MPV corr " << ms.landauMPV()-ms.sumMPV() << " sum Eloss " << ms.sumELoss()
         << " sum Var " << ms.sumELossVar() << " sum scatvar " << ms.sumScatterVar() << " total scatvar " << summary.totalScatterVar()
-        << " F_T " << summary.scatfrac_ << " : " << static_cast<LamellarMaterialScale const&>(scale) << std::endl;
+        << " F " << ms.scatterFraction() << " : " << static_cast<LamellarMaterialScale const&>(scale) << std::endl;
     }
   }
 }

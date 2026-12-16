@@ -209,8 +209,10 @@ namespace MatEnv {
 
   struct DetMaterialConfig {
     DetMaterial::energylossmode elossmode_ = DetMaterial::moyalmean; // ionization energy loss mode
-    double scatterfrac_solid_ = 0.995; // scattering angle fraction cutoff for computing RMS in solids
-    double scatterfrac_gas_ = 0.999; // scattering angle fraction cutoff for computing RMS in gases
+    // Lynch-Dahl (NIM B58 (1991) 6) scattering fraction F: the fraction of the scattering angle distribution described by the
+    // Gaussian variance. It describes the fit's treatment of the scattering tail, not the material, so a single value is used
+    // for all materials. This also makes the Lynch-Dahl variance of a mixture of materials (MaterialSum) unambiguous.
+    double scatterfrac_ = 0.9999999;
     // electron Brehmsstrahlung photon energy fraction cutoffs (y = k/E < ymax) used for the truncated radiation energy
     // loss mean and variance. They can differ: the effective cutoff applied by track reconstruction (radiation that
     // the fit absorbs vs. radiation that produces a kink and is rejected or fit separately) is not a sharp cut in y,

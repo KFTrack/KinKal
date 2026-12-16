@@ -299,7 +299,7 @@ namespace {
       auto rescale = updater->materialScale(trk,config.schedule_.back(),summary);
       auto rescale2 = LamellarMaterialUpdater<KTRAJ>::materialScale(summary,muconfig);
       check(sameScale(rescale,rescale2),elabel + " static scale");
-      check(summary.nxings_ > muconfig.minxings_ && summary.scatfrac_ > 0.0 && summary.scatfrac_ < 1.0,elabel + " summary");
+      check(summary.nxings_ > muconfig.minxings_ && summary.matsum_.scatterFraction() > 0.0 && summary.matsum_.scatterFraction() < 1.0,elabel + " summary");
       check(std::fabs(rescale.ionization_eloss_/ms.ionization_eloss_-1.0) < 0.05,elabel + " scale stable");
       // too few crossings: default scale
       Track<KTRAJ> bigtrk(bigcfg,bfield,seed,hits,xings);

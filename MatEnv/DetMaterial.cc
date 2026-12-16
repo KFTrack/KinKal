@@ -72,11 +72,7 @@ namespace MatEnv {
     _chia2_1 = 2.007e-5*pow(_zeff,2.0/3.0);
     _chia2_2 = 3.34*pow(_zeff*_alpha,2);
 
-    if (detMtrProp->getState() == "gas" && detMtrProp->getDensity()<0.01) {
-      _scatterfrac = dmconf.scatterfrac_gas_;
-    } else {
-      _scatterfrac = dmconf.scatterfrac_solid_;
-    }
+    _scatterfrac = dmconf.scatterfrac_;
     // compute the sum radiated photons*energy for the given cuttoff. The mean and variance use separate cutoffs, as the
     // effective cutoff applied by track reconstruction is not a sharp cut in y (see DetMaterialConfig)
     double ymax = dmconf.ebrehmsfrac_mean_;
@@ -119,6 +115,8 @@ namespace MatEnv {
  // From Lynch-Dahl NIM B58 (1991) 6, eqs. 7: returns the variance (rad^2) of the projected (planar) scattering angle. That pub unfortunately
  // uses the symbol 'sigma' for the variance, which can be confusing. In this code define variance as sigma^2:
  // sigma^2 = chi_c^2/(1+F^2) [ (1+v)/v ln(1+v) - 1 ], v = Omega/(2(1-F)), Omega = chi_c^2/chi_a^2
+  // Lynch-Dahl NIM B58 (1991) 6, eqs. 7-9: the variance (rad^2) of the projected (planar) scattering angle,
+  // sigma^2 = chi_c^2/(1+F^2) [ (1+v)/v ln(1+v) - 1 ], v = Omega/(2(1-F)), Omega = chi_c^2/chi_a^2
   double DetMaterial::lynchDahlVar(double chic2, double chia2, double scatfrac) {
     if(chic2 <= 0.0 || chia2 <= 0.0) return 0.0;
     double omega = chic2/chia2;

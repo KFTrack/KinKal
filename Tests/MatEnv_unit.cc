@@ -89,8 +89,7 @@ int main(int argc, char **argv) {
   MatEnv::SimpleFileFinder sfinder;
   DetMaterialConfig dmconf;
   dmconf.elossmode_ = MatEnv::DetMaterial::moyalmean;
-  dmconf.scatterfrac_solid_ = 0.995;
-  dmconf.scatterfrac_gas_ = 0.999;
+  dmconf.scatterfrac_ = 0.995;
   dmconf.ebrehmsfrac_mean_ = 0.04;
   dmconf.ebrehmsfrac_var_ = 0.03; // different from the mean cutoff, to test that each moment uses its own
 
@@ -186,9 +185,9 @@ int main(int argc, char **argv) {
       ok = ok && msum.nXings() == nslab && close(msum.xi(),dn*im.xi_) && close(msum.sumMPV(),-dn*im.mpv_) &&
         close(msum.sumELoss(),-dn*im.eloss_) && close(msum.sumELossVar(),dn*im.var_) &&
         close(msum.sumScatterVar(),dn*dmat->scatterAngleVar(smom,slen,pmass)) &&
-        close(msum.landauMPV(),mpvtot) && close(msum.scatterVar(dmat->scatterFraction()),scattot);
+        close(msum.landauMPV(),mpvtot) && close(msum.scatterVar(),scattot) && close(msum.scatterFraction(),dmat->scatterFraction());
       cout << "MaterialSum of " << nslab << " x " << slen << " mm, p = " << smom << " MeV/c: Landau MPV " << msum.landauMPV()
-        << " (sum " << msum.sumMPV() << ") MeV, scattering sigma " << sqrt(msum.scatterVar(dmat->scatterFraction()))
+        << " (sum " << msum.sumMPV() << ") MeV, scattering sigma " << sqrt(msum.scatterVar())
         << " (sum " << sqrt(msum.sumScatterVar()) << ") " << (ok ? "OK" : "FAILED") << endl;
       if(!ok){
         cout << std::setprecision(17) << "MaterialSum failed: moments " << im.mpv_ << " " << dmat->ionizationEnergyLossMPV(smom,slen,pmass)
@@ -196,7 +195,7 @@ int main(int argc, char **argv) {
           << " " << im.xi_ << " " << dmat->eloss_xi(smom,slen,pmass) << "; sums " << msum.nXings() << " " << msum.xi()/nslab
           << " " << msum.sumMPV()/nslab << " " << msum.sumELoss()/nslab << " " << msum.sumELossVar()/nslab << " " << msum.sumScatterVar()/nslab
           << " " << dmat->scatterAngleVar(smom,slen,pmass) << "; Landau MPV " << msum.landauMPV() << " expected " << mpvtot
-          << " scatter var " << msum.scatterVar(dmat->scatterFraction()) << " expected " << scattot << endl;
+          << " scatter var " << msum.scatterVar() << " expected " << scattot << endl;
         exit(EXIT_FAILURE);
       }
     }
