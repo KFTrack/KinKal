@@ -115,10 +115,16 @@ namespace KinKal {
     auto bnom = ktrajptr->bnom();
     // change in momentum due to the associated element Xing
     SVEC3 dmom;
-    SMAT dmomvar;
-    exingptr_->momentumChange(dmom,dmomvar);
-    // expand these to the full particle state, with null position and cross-covariance
-    DMAT dstatevar; dstatevar.Place_at(dmomvar,3,3); // lower right corner for momentum
+    DMAT dstatevar;
+    if(exingptr_->volume()){
+      // a thick volume ending here: the effect integrated along the path, with position and position-momentum noise
+      exingptr_->volumeStateChange(tdir,dmom,dstatevar);
+    } else {
+      SMAT dmomvar;
+      exingptr_->momentumChange(dmom,dmomvar);
+      // expand these to the full particle state, with null position and cross-covariance
+      dstatevar.Place_at(dmomvar,3,3); // lower right corner for momentum
+    }
     auto psvar = pstate.stateCovariance() + dstatevar;
     SVEC6 dstate; dstate.Place_at(dmom,3);
     // update the pstate accordingly. momentum vector change depends on the time direction, but not the covariance

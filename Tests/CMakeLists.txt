@@ -36,6 +36,7 @@ set( TEST_SOURCE_FILES
     MatEnv_unit.cc
     Truncate_unit.cc
     TrackUpdater_unit.cc
+    VolumeXing_unit.cc
 )
 
 # Generate unit test targets

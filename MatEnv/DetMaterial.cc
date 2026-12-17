@@ -209,6 +209,20 @@ namespace MatEnv {
       return 0.0;
   }
 
+  double DetMaterial::maxEnergyTransfer(double mom, double mass) {
+    double gamma = particleGamma(mom,mass);
+    double bg2 = pow(particleBetaGamma(mom,mass),2);
+    return 2.*e_mass_*bg2 / (1. + 2.*gamma*e_mass_/mass + (e_mass_/mass)*(e_mass_/mass));
+  }
+
+  double DetMaterial::ionizationEnergyLossGaussVar(double mom, double pathlen, double mass) const {
+    if(mom>0.0){
+      auto ik = ionizationKinematics(mom,pathlen,mass);
+      return ik.xi_*maxEnergyTransfer(mom,mass)*(1.0 - 0.5*ik.beta2_);
+    } else
+      return 0.0;
+  }
+
   double DetMaterial::ionizationEnergyLossMPV(double mom, double pathlen, double mass) const {
     if(mom>0.0)
       return mpvLoss(ionizationKinematics(mom,pathlen,mass));

@@ -75,6 +75,11 @@ namespace MatEnv {
       // integrating it over sub-steps of a decelerating track gives an unbiased mean. Selected by elossmode==bethemean.
       double ionizationEnergyLossBetheMean(double mom,double pathlen,double mass) const;
       double ionizationEnergyLossRMS(double mom,double pathlen,double mass) const;
+      // Gaussian (Bohr) ionization energy-loss variance xi Tmax (1 - beta^2/2) (PDG RPP eq. 34.9): the straggling of a thick absorber,
+      // where the loss distribution tends to a Gaussian; additive in path length like ionizationEnergyLossBetheMean
+      double ionizationEnergyLossGaussVar(double mom,double pathlen,double mass) const;
+      // maximum kinetic energy transferable to a free electron in a single collision (PDG RPP eq. 34.4)
+      static double maxEnergyTransfer(double mom,double mass);
       double ionizationEnergyLossVar(double mom,double pathlen,double mass) const {
         double elrms = ionizationEnergyLossRMS(mom,pathlen,mass);
         return elrms*elrms;
