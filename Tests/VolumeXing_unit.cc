@@ -1,7 +1,7 @@
 //
-// test the effects of a thick volume crossing integrated along the path (ElementXing::volumeEffects) and their use in extrapolation
+// test the effects of a thick volume crossing integrated along the path (VolumeXing::volumeEffects) and their use in extrapolation
 //
-#include "KinKal/Detector/ElementXing.hh"
+#include "KinKal/Detector/VolumeXing.hh"
 #include "KinKal/Fit/Material.hh"
 #include "KinKal/MatEnv/MatDBInfo.hh"
 #include "KinKal/MatEnv/DetMaterial.hh"
@@ -24,28 +24,28 @@ namespace {
   }
   bool close(double a, double b, double rtol) { return std::fabs(a-b) <= rtol*std::max(std::fabs(a),std::fabs(b)); }
 
-  // a volume crossing of a fixed path through one material, ending at time 'time'
-  class VolumeTestXing : public ElementXing<KTRAJ> {
+  // a crossing of a fixed path through one material, ending at time 'time': a thick volume (BASE = VolumeXing) or a thin element (BASE = ElementXing)
+  template <class BASE> class TestXing : public BASE {
     public:
       using PTRAJ = ParticleTrajectory<KTRAJ>;
-      VolumeTestXing(std::shared_ptr<KTRAJ> const& ref, MatEnv::DetMaterial const& mat, double path, double time, bool volume=true) :
-        ref_(ref), time_(time), volume_(volume) { mxings_.emplace_back(mat,path); }
+      TestXing(std::shared_ptr<KTRAJ> const& ref, MatEnv::DetMaterial const& mat, double path, double time) :
+        ref_(ref), time_(time) { mxings_.emplace_back(mat,path); }
       void updateReference(PTRAJ const&, MetaIterConfig const&) override {}
       void updateState(MetaIterConfig const&,bool) override {}
-      Parameters params() const override { return parameterChange(); }
+      Parameters params() const override { return this->parameterChange(); }
       double time() const override { return time_; }
       double transitTime() const override { return mxings_.front().plen_/ref_->speed(time_); }
       KTRAJ const& referenceTrajectory() const override { return *ref_; }
       std::vector<MaterialXing> const& matXings() const override { return mxings_; }
-      void print(std::ostream& ost=std::cout,int detail=0) const override { ost << "VolumeTestXing" << std::endl; }
+      void print(std::ostream& ost=std::cout,int detail=0) const override { ost << "TestXing" << std::endl; }
       bool active() const override { return true; }
-      bool volume() const override { return volume_; }
     private:
       std::shared_ptr<KTRAJ> ref_;
       double time_;
-      bool volume_;
       std::vector<MaterialXing> mxings_;
   };
+  using VolumeTestXing = TestXing<VolumeXing<KTRAJ>>;
+  using ThinTestXing = TestXing<ElementXing<KTRAJ>>;
 
   std::shared_ptr<KTRAJ> muon(double mom) {
     double const mass = 105.658;
@@ -80,7 +80,7 @@ int main() {
       double const dmom = concrete->ionizationEnergyLossBetheMean(mom,path,mass)*ref->energy()/mom;
       require(close(veff.dmom,dmom,1.0e-3),"stiff momentum change differs from the Bethe mean");
       require(veff.range < 0.0,"stiff muon stops");
-      require(veff.nstep == ElementXing<KTRAJ>::volumeMinSteps,"stiff muon takes " + std::to_string(veff.nstep) + " steps");
+      require(veff.nstep == VolumeXing<KTRAJ>::volumeMinSteps,"stiff muon takes " + std::to_string(veff.nstep) + " steps");
     }
 
     // 1 GeV/c muon: scattering grows as it slows, so it concentrates toward the far end going forwards and the near end going backwards
@@ -91,6 +91,7 @@ int main() {
       auto fwd = xing.volumeEffects(TimeDir::forwards);
       auto bwd = xing.volumeEffects(TimeDir::backwards);
       require(fwd.dmom < 0.0 && bwd.dmom < 0.0,"energy is not lost forwards in time");
+      require(xing.volumeEffects(TimeDir::forwards).posvar == fwd.posvar && xing.integrateVolume(TimeDir::forwards).posvar == fwd.posvar,"cached volume effects differ from the integration");
       require(fwd.mom < mom && bwd.mom > mom,"momentum at the far end has the wrong sense");
       require(close(fwd.mom-mom,fwd.dmom,1.0e-12) && close(mom-bwd.mom,bwd.dmom,1.0e-12),"momentum change and far-end momentum disagree");
       require(fwd.posangcov < 0.5*path*fwd.angvar,"forwards lever arm is not below L/2");
@@ -153,14 +154,17 @@ int main() {
         auto ref = muon(mom);
         ParticleTrajectory<KTRAJ> ptraj(*ref);
         double const time = tdir == TimeDir::forwards ? 50.0 : -50.0;
-        auto xing = std::make_shared<VolumeTestXing>(std::make_shared<KTRAJ>(ptraj.nearestPiece(time)),*concrete,path,time,volume);
+        auto xref = std::make_shared<KTRAJ>(ptraj.nearestPiece(time));
+        auto vxing = std::make_shared<VolumeTestXing>(xref,*concrete,path,time);
+        std::shared_ptr<ElementXing<KTRAJ>> xing = vxing;
+        if(!volume) xing = std::make_shared<ThinTestXing>(xref,*concrete,path,time);
         Material<KTRAJ> mat(xing,ptraj);
         auto before = ptraj.nearestPiece(time).stateEstimate(time);
         mat.extrapolate(ptraj,tdir);
         auto const& piece = tdir == TimeDir::forwards ? ptraj.back() : ptraj.front();
         auto after = piece.stateEstimate(time);
         DMAT dvar = after.stateCovariance() - before.stateCovariance();
-        auto veff = xing->volumeEffects(tdir);
+        auto veff = vxing->volumeEffects(tdir);
         auto perp = ref->direction(time,MomBasis::perpdir_);
         SVEC3 pv(perp.X(),perp.Y(),perp.Z());
         double dposvar(0.0), dposmom(0.0);
