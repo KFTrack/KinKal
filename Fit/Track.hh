@@ -139,8 +139,13 @@ namespace KinKal {
       TimeRange activeRange() const; // time range of active hits
       void extendTraj(TimeRange const& newrange);
       static TimeRange detectorRange(HITCOL& hits, EXINGCOL& exings,bool active=false);
+      virtual ~Track() = default;
     protected:
       Track(Config const& cfg, BFieldMap const& bfield);
+      // called in each meta-iteration after the TrackUpdaters have run (see updateConfig), with this track's copy of the
+      // meta-iteration configuration, including any payloads the updaters added. Subclasses can override this to cache payloads
+      // The override runs only for fits started after the subclass is constructed.
+      virtual void configUpdated(MetaIterConfig const&) {}
       void fit(HITCOL& hits, EXINGCOL& exings, KTRAJ const& seedtraj);
       void fit(HITCOL& hits, EXINGCOL& exings, DOMAINCOL& domains, PKTRAJPTR& fittraj);
     private:
@@ -548,6 +553,7 @@ namespace KinKal {
       std::optional<std::string> uperror;
       try {
         updateConfig(*imiconfig,miconfig);
+        configUpdated(miconfig);
       } catch (std::exception const& error) {
         uperror = error.what();
       }

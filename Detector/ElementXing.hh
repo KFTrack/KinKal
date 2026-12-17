@@ -7,7 +7,7 @@
 #include "KinKal/General/CloneContext.hh"
 #include "KinKal/General/MomBasis.hh"
 #include "KinKal/Detector/MaterialXing.hh"
-#include "KinKal/Detector/MaterialScale.hh"
+#include "KinKal/Detector/LamellarMaterialScale.hh"
 #include "KinKal/Trajectory/ParticleTrajectory.hh"
 #include "KinKal/Fit/MetaIterConfig.hh"
 #include <vector>
@@ -44,20 +44,20 @@ namespace KinKal {
       // sum radiation fraction
       double radiationFraction() const;
       // scale factors applied to the ionization energy loss, its variance, and the scattering variance in materialEffects
-      MaterialScale const& materialScale() const { return mscale_; }
+      LamellarMaterialScale const& materialScale() const { return mscale_; }
     protected:
-      void setMaterialScale(MaterialScale const& mscale) { mscale_ = mscale; }
-      // set the material scale from a payload of type SCALE (MaterialScale or a subclass) in this meta-iteration configuration,
+      void setMaterialScale(LamellarMaterialScale const& mscale) { mscale_ = mscale; }
+      // set the material scale from a payload of type SCALE (LamellarMaterialScale or a subclass) in this meta-iteration configuration,
       // if there is one; otherwise keep the current scale.  Returns true if a payload was found.
       // Subclasses that support track-level material corrections call this in updateState
-      template <class SCALE=MaterialScale> bool findMaterialScale(MetaIterConfig const& miconfig);
+      template <class SCALE=LamellarMaterialScale> bool findMaterialScale(MetaIterConfig const& miconfig);
     private:
-      MaterialScale mscale_; // default: no scaling
+      LamellarMaterialScale mscale_; // default: no scaling
   };
 
   template <class KTRAJ> template <class SCALE> bool ElementXing<KTRAJ>::findMaterialScale(MetaIterConfig const& miconfig) {
     auto const* mscale = miconfig.findUpdater<SCALE>();
-    if(mscale != nullptr) mscale_ = static_cast<MaterialScale const&>(*mscale);
+    if(mscale != nullptr) mscale_ = static_cast<LamellarMaterialScale const&>(*mscale);
     return mscale != nullptr;
   }
 
@@ -114,10 +114,12 @@ namespace KinKal {
     double mass = referenceTrajectory().mass();
     // loop over individual materials and accumulate their effects
     double dE(0.0), dEVar(0.0), scatvar(0.0);
-    // ionization, radiation and scattering are scaled separately (see MaterialScale); the default scale changes nothing
+    // ionization and scattering are scaled separately (see LamellarMaterialScale); the default scale changes nothing.
+    // The truncated radiation mean and variance are additive over crossings, so they aren't scaled
     for(auto const& mxing : matXings()){
-      dE += mscale_.ionization_eloss_*mxing.dmat_.ionizationEnergyLoss(mom,mxing.plen_,mass) + mscale_.radiation_eloss_*mxing.dmat_.radiationEnergyLoss(mom,mxing.plen_,mass);
-      dEVar += mscale_.ionization_elossvar_*mxing.dmat_.ionizationEnergyLossVar(mom,mxing.plen_,mass) + mscale_.radiation_elossvar_*mxing.dmat_.radiationEnergyLossVar(mom,mxing.plen_,mass);
+      auto im = mxing.dmat_.ionizationMoments(mom,mxing.plen_,mass);
+      dE += mscale_.ionization_eloss_*im.eloss_ + mxing.dmat_.radiationEnergyLoss(mom,mxing.plen_,mass);
+      dEVar += mscale_.ionization_elossvar_*im.var_ + mxing.dmat_.radiationEnergyLossVar(mom,mxing.plen_,mass);
       scatvar += mscale_.scatvar_*mxing.dmat_.scatterAngleVar(mom,mxing.plen_,mass);
     }
     // convert energy change to change in momentum
