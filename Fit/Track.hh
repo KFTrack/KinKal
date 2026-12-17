@@ -144,6 +144,7 @@ namespace KinKal {
       Track(Config const& cfg, BFieldMap const& bfield);
       // called in each meta-iteration after the TrackUpdaters have run (see updateConfig), with this track's copy of the
       // meta-iteration configuration, including any payloads the updaters added. Subclasses can override this to cache payloads
+      // The override runs only for fits started after the subclass is constructed.
       virtual void configUpdated(MetaIterConfig const&) {}
       void fit(HITCOL& hits, EXINGCOL& exings, KTRAJ const& seedtraj);
       void fit(HITCOL& hits, EXINGCOL& exings, DOMAINCOL& domains, PKTRAJPTR& fittraj);

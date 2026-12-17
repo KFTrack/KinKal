@@ -76,12 +76,12 @@ namespace MatEnv {
     // compute the sum radiated photons*energy for the given cuttoff. The mean and variance use separate cutoffs, as the
     // effective cutoff applied by track reconstruction is not a sharp cut in y (see DetMaterialConfig)
     double ymax = dmconf.ebrehmsfrac_mean_;
-    // energy loss through 1 radiation length of this material
-    _erad = (_density/_radthick)*(4.0*ymax/3.0 -2.0*pow(ymax,2)/3.0 + pow(ymax,3)/3.0); // energy loss per radiation length (mm^-1)
+    // energy loss through 1 radiation length of this materialv
+    _erad = (_density/_radthick)*(4.0*ymax/3.0 -2.0*pow(ymax,2)/3.0 + pow(ymax,3)/3.0); // energy loss per length (MeV/mm)
     // photon emission is a compound Poisson process, so the variance of the energy radiated below the cutoff is the
     // integral of y^2 times the photon spectrum, and is linear in the path length (in radiation lengths), like the mean
     double yvmax = dmconf.ebrehmsfrac_var_;
-    _eradvar = (_density/_radthick)*(2.0*pow(yvmax,2)/3.0 - 4.0*pow(yvmax,3)/9.0 + pow(yvmax,4)/4.0); // energy variance per radiation length (mm^-1)
+    _eradvar = (_density/_radthick)*(2.0*pow(yvmax,2)/3.0 - 4.0*pow(yvmax,3)/9.0 + pow(yvmax,4)/4.0); // energy variance per length (MeV^2/mm)
   }
 
   DetMaterial::~DetMaterial()
@@ -112,9 +112,6 @@ namespace MatEnv {
     double invb2 = 1.0/pow(particleBeta(mom,mass),2);
     return _chia2_1*(1.0 + _chia2_2*invb2)*invmom2;
   }
- // From Lynch-Dahl NIM B58 (1991) 6, eqs. 7: returns the variance (rad^2) of the projected (planar) scattering angle. That pub unfortunately
- // uses the symbol 'sigma' for the variance, which can be confusing. In this code define variance as sigma^2:
- // sigma^2 = chi_c^2/(1+F^2) [ (1+v)/v ln(1+v) - 1 ], v = Omega/(2(1-F)), Omega = chi_c^2/chi_a^2
   // Lynch-Dahl NIM B58 (1991) 6, eqs. 7-9: the variance (rad^2) of the projected (planar) scattering angle,
   // sigma^2 = chi_c^2/(1+F^2) [ (1+v)/v ln(1+v) - 1 ], v = Omega/(2(1-F)), Omega = chi_c^2/chi_a^2
   double DetMaterial::lynchDahlVar(double chic2, double chia2, double scatfrac) {
