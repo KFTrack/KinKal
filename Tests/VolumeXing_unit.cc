@@ -13,6 +13,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace KinKal;
@@ -24,12 +25,15 @@ namespace {
   }
   bool close(double a, double b, double rtol) { return std::fabs(a-b) <= rtol*std::max(std::fabs(a),std::fabs(b)); }
 
-  // a crossing of a fixed path through one material, ending at time 'time': a thick volume (BASE = VolumeXing) or a thin element (BASE = ElementXing)
+  using MatPaths = std::vector<std::pair<MatEnv::DetMaterial const*,double>>;
+  // a crossing of fixed paths through materials in sequence, ending at time 'time': a thick volume (BASE = VolumeXing) or a thin element (BASE = ElementXing)
   template <class BASE> class TestXing : public BASE {
     public:
       using PTRAJ = ParticleTrajectory<KTRAJ>;
       TestXing(std::shared_ptr<KTRAJ> const& ref, MatEnv::DetMaterial const& mat, double path, double time) :
         ref_(ref), time_(time) { mxings_.emplace_back(mat,path); }
+      TestXing(std::shared_ptr<KTRAJ> const& ref, MatPaths const& mats, double time) : ref_(ref), time_(time) { setMaterials(mats); }
+      void setMaterials(MatPaths const& mats) { mxings_.clear(); for(auto const& mat : mats) mxings_.emplace_back(*mat.first,mat.second); }
       void updateReference(PTRAJ const&, MetaIterConfig const&) override {}
       void updateState(MetaIterConfig const&,bool) override {}
       Parameters params() const override { return this->parameterChange(); }
@@ -147,6 +151,61 @@ int main() {
       require(xing.volumeEffects(TimeDir::backwards).range < 0.0,"stops going backwards");
     }
 
+    // a muon that stops a few hundred microns short of zero kinetic energy at a step boundary is caught
+    {
+      double const mom = 206.063;
+      auto ref = muon(mom);
+      VolumeTestXing xing(ref,*concrete,path,0.0);
+      auto fwd = xing.volumeEffects(TimeDir::forwards);
+      require(fwd.range > 0.0 && fwd.range < path,"206.063 MeV/c muon does not stop in the volume");
+      require(std::fabs(fwd.range - 216.0) < 3.0,"206.063 MeV/c muon range " + std::to_string(fwd.range) + " is not 216 mm");
+    }
+
+    // a scan of stopping momenta: every muon below the range of the volume stops, inside it
+    {
+      unsigned nmiss(0);
+      for(double mom = 150.0; mom < 420.0; mom += 0.137){
+        auto ref = muon(mom);
+        VolumeTestXing xing(ref,*concrete,path,0.0);
+        auto fwd = xing.volumeEffects(TimeDir::forwards);
+        if(fwd.range < 0.0 && fwd.mom < mom) continue; // passes through
+        if(!(fwd.range >= 0.0 && fwd.range <= path)) ++nmiss;
+      }
+      require(nmiss == 0,std::to_string(nmiss) + " stopping muons not flagged");
+    }
+
+    // scattering of several materials: vacuum in front changes nothing, and splitting the volume changes nothing
+    {
+      auto vacuum = matdbinfo.findDetMaterial("vacuum");
+      require(static_cast<bool>(vacuum),"vacuum unavailable");
+      double const mom = 1000.0;
+      auto ref = muon(mom);
+      VolumeTestXing one(ref,*concrete,path,0.0);
+      VolumeTestXing vac(ref,MatPaths{{vacuum.get(),path},{concrete.get(),path}},0.0);
+      VolumeTestXing split(ref,MatPaths{{concrete.get(),path/3},{concrete.get(),path/3},{concrete.get(),path/3}},0.0);
+      for(auto tdir : {TimeDir::forwards,TimeDir::backwards}){
+        auto vone = one.volumeEffects(tdir);
+        auto vsplit = split.volumeEffects(tdir);
+        require(close(vsplit.angvar,vone.angvar,1.0e-3) && close(vsplit.posvar,vone.posvar,2.0e-3),"splitting the volume changes the scattering");
+        // vacuum ahead of the concrete going forwards, behind it going backwards
+        auto vvac = vac.volumeEffects(tdir);
+        require(close(vvac.angvar,vone.angvar,1.0e-3),"vacuum changes the scattering angle variance");
+        double const vlever = tdir == TimeDir::forwards ? 0.0 : path; // extra lever arm from the vacuum behind the scatterer
+        require(close(vvac.posangcov,vone.posangcov + vlever*vone.angvar,2.0e-3),"vacuum changes the displacement-angle covariance");
+      }
+    }
+
+    // the cache follows a change of materials
+    {
+      auto aluminum = matdbinfo.findDetMaterial("Target");
+      require(static_cast<bool>(aluminum),"aluminum unavailable");
+      auto ref = muon(1000.0);
+      VolumeTestXing xing(ref,MatPaths{{concrete.get(),400.0},{aluminum.get(),100.0}},0.0);
+      xing.volumeEffects(TimeDir::forwards);
+      xing.setMaterials(MatPaths{{concrete.get(),100.0},{aluminum.get(),400.0}});
+      require(xing.volumeEffects(TimeDir::forwards).dmom == xing.integrateVolume(TimeDir::forwards).dmom,"cache ignores a change of materials");
+    }
+
     // extrapolation applies the volume noise at the far end; a thin crossing adds momentum noise only
     for(bool volume : {true,false}){
       for(auto tdir : {TimeDir::forwards,TimeDir::backwards}){
@@ -167,11 +226,15 @@ int main() {
         auto veff = vxing->volumeEffects(tdir);
         auto perp = ref->direction(time,MomBasis::perpdir_);
         SVEC3 pv(perp.X(),perp.Y(),perp.Z());
-        double dposvar(0.0), dposmom(0.0);
+        auto mdir = ref->direction(time);
+        SVEC3 mv(mdir.X(),mdir.Y(),mdir.Z());
+        double dposvar(0.0), dposmom(0.0), dmomperp(0.0), dmompara(0.0);
         for(size_t i = 0; i < 3; ++i){
           for(size_t j = 0; j < 3; ++j){
             dposvar += pv[i]*dvar(i,j)*pv[j];
             dposmom += pv[i]*dvar(i,j+3)*pv[j];
+            dmomperp += pv[i]*dvar(i+3,j+3)*pv[j];
+            dmompara += mv[i]*dvar(i+3,j+3)*mv[j];
           }
         }
         if(volume){
@@ -179,6 +242,8 @@ int main() {
           double const sign = tdir == TimeDir::forwards ? 1.0 : -1.0;
           require(close(dposmom,sign*veff.posangcov*veff.mom,1.0e-3),"extrapolated displacement-momentum covariance differs from the volume effect");
           require(close(after.momentum()-before.momentum(),tdir == TimeDir::forwards ? veff.dmom : -veff.dmom,1.0e-6),"extrapolated momentum change differs");
+          require(close(dmomperp,veff.angvar*veff.mom*veff.mom,1.0e-3),"extrapolated transverse momentum variance differs from the scattering angle variance");
+          require(close(dmompara,veff.paramomvar,1.0e-3),"extrapolated momentum variance along the direction differs from the straggling");
         } else {
           require(std::fabs(dposvar) < 1.0e-9 && std::fabs(dposmom) < 1.0e-9,"thin crossing adds position noise");
         }

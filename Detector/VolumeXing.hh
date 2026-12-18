@@ -7,11 +7,14 @@
 //
 #include "KinKal/Detector/ElementXing.hh"
 #include "KinKal/MatEnv/DetMaterial.hh"
+#include "KinKal/MatEnv/MaterialSum.hh"
 #include "KinKal/General/MomBasis.hh"
 #include "KinKal/General/TimeDir.hh"
 #include "KinKal/General/Vectors.hh"
 #include <algorithm>
 #include <cmath>
+#include <utility>
+#include <vector>
 
 namespace KinKal {
   // Material effects of crossing a thick volume, integrated along the path in the extrapolation direction (see VolumeXing::integrateVolume).
@@ -30,43 +33,45 @@ namespace KinKal {
   template <class KTRAJ> class VolumeXing : public ElementXing<KTRAJ> {
     public:
       // Effects of the volume crossed from the near to the far end in direction tdir, starting from the reference momentum (integrateVolume).
-      // The result is cached; it depends only on the direction, the reference momentum and mass, and the material path
+      // The result is cached; it depends only on the direction, the reference momentum and mass, and the materials and their path lengths
       VolumeEffects volumeEffects(TimeDir tdir) const;
       // Integrate the volume path in midpoint steps, each losing at most volumeStepEnergyFrac of the kinetic energy at the step start, but at
-      // least volumeStepRadFrac radiation lengths long, with at least volumeMinSteps steps per material component: the Bethe-Bloch mean energy
-      // loss changes the momentum (lost going forwards in time, gained going backwards) and the Bohr variance gives the straggling.  The
-      // scattering angle variance is evaluated over the full path, so its logarithmic term is that of the whole volume, at the momentum giving
-      // the path-averaged 1/(beta p)^2, and is shared between the steps in proportion to their dl/(beta p)^2 to form the displacement moments
-      // at the far end.  The integral covers the whole volume, so the LamellarMaterialScale (a correction for thin layers) doesn't apply
+      // least volumeStepRadFrac radiation lengths long, with at least volumeMinSteps steps per material component.  The Bethe-Bloch mean energy
+      // loss changes the momentum (lost going forwards in time, gained going backwards); the particle stops when its kinetic energy falls to
+      // volumeStopKinetic.  The Bohr straggling variance of each step is added to that carried from earlier steps, which is scaled by the
+      // squared ratio of the loss rates after and before the step (a fluctuation keeps its residual range).  The scattering is the Lynch-Dahl
+      // Gaussian variance of the whole path, from the mixture rule over the steps (MatEnv::MaterialSum), and the steps' characteristic angles
+      // chi_c^2 weight the displacement moments at the far end.  The integral covers the whole volume, so the LamellarMaterialScale (a
+      // correction for thin layers) doesn't apply
       VolumeEffects integrateVolume(TimeDir tdir) const;
-      // momentum change going forwards in time and particle-state covariance increase at the far end of the volume, in global Cartesian basis
+      // momentum change going forwards in time and particle-state covariance increase at the far end of the volume, in global Cartesian basis.
+      // A particle that stops in the volume (volumeEffects range >= 0) has no state there: callers must check the range before extrapolating
       void stateChange(TimeDir tdir, SVEC3& dmom, DMAT& dstatevar) const override;
       static constexpr double volumeStepEnergyFrac = 0.05; // maximum fraction of the kinetic energy lost in an integration step
       static constexpr double volumeStepRadFrac = 0.05; // minimum radiation fraction of an integration step
       static constexpr unsigned volumeMinSteps = 4; // minimum integration steps per material component
       static constexpr unsigned volumeMaxSteps = 1000; // maximum integration steps
+      static constexpr double volumeStopKinetic = 0.1; // kinetic energy (MeV) at which the particle is taken to stop; the Bethe-Bloch loss is invalid far below it
     private:
-      struct VolumeCache { bool valid_ = false; TimeDir tdir_ = TimeDir::forwards; double mom_ = 0.0; double mass_ = 0.0; double path_ = 0.0; VolumeEffects veff_; };
+      using MatPath = std::pair<MatEnv::DetMaterial const*,double>;
+      struct VolumeCache { bool valid_ = false; TimeDir tdir_ = TimeDir::forwards; double mom_ = 0.0; double mass_ = 0.0; std::vector<MatPath> mats_; VolumeEffects veff_; };
       mutable VolumeCache cache_;
-      double materialPath() const;
   };
-
-  template <class KTRAJ> double VolumeXing<KTRAJ>::materialPath() const {
-    double path(0.0);
-    for(auto const& mxing : this->matXings()) path += std::fabs(mxing.plen_);
-    return path;
-  }
 
   template <class KTRAJ> VolumeEffects VolumeXing<KTRAJ>::volumeEffects(TimeDir tdir) const {
     double const mom = this->referenceTrajectory().momentum();
     double const mass = this->referenceTrajectory().mass();
-    double const path = materialPath();
-    if(!cache_.valid_ || cache_.tdir_ != tdir || cache_.mom_ != mom || cache_.mass_ != mass || cache_.path_ != path){
+    auto const& mxings = this->matXings();
+    bool same = cache_.valid_ && cache_.tdir_ == tdir && cache_.mom_ == mom && cache_.mass_ == mass && cache_.mats_.size() == mxings.size();
+    for(size_t ixing = 0; same && ixing < mxings.size(); ++ixing)
+      same = cache_.mats_[ixing].first == &mxings[ixing].dmat_ && cache_.mats_[ixing].second == mxings[ixing].plen_;
+    if(!same){
       cache_.veff_ = integrateVolume(tdir);
       cache_.tdir_ = tdir;
       cache_.mom_ = mom;
       cache_.mass_ = mass;
-      cache_.path_ = path;
+      cache_.mats_.clear();
+      for(auto const& mxing : mxings) cache_.mats_.emplace_back(&mxing.dmat_,mxing.plen_);
       cache_.valid_ = true;
     }
     return cache_.veff_;
@@ -82,6 +87,7 @@ namespace KinKal {
     veff.mom = mom0;
     if(mom <= 0.0) return veff;
     double ltot(0.0), wsum(0.0), wlever(0.0), wlever2(0.0), dEvar(0.0);
+    MatEnv::MaterialSum scatsum; // Lynch-Dahl mixture of the steps
     // steps run along the extrapolation direction: going backwards the material components are crossed in reverse order
     auto const& mxings = this->matXings();
     for(size_t ixing = 0; ixing < mxings.size(); ++ixing){
@@ -94,37 +100,49 @@ namespace KinKal {
       double const dlmin = radfrac > 0.0 ? std::min(volumeStepRadFrac*plen/radfrac,dlmax) : dlmax;
       double lcomp(0.0); // path covered in this component
       while(true){
+        double const kin = energy - mass;
+        if(sign > 0.0 && kin <= volumeStopKinetic){
+          // stopped at the end of the previous step
+          veff.range = ltot;
+          mom = 0.0;
+          break;
+        }
         // the step loses at most volumeStepEnergyFrac of the kinetic energy at the current loss rate (both losses are linear in the path)
         double const dedx = -loss(mom,1.0);
-        double dl = dedx > 0.0 ? std::clamp(volumeStepEnergyFrac*(energy-mass)/dedx,dlmin,dlmax) : dlmax;
+        double dl = dedx > 0.0 ? std::clamp(volumeStepEnergyFrac*kin/dedx,dlmin,dlmax) : dlmax;
         bool const last = veff.nstep+1 >= volumeMaxSteps || lcomp + dl >= plen*(1.0-1.0e-9);
         if(last) dl = plen - lcomp;
         // midpoint rule: the loss over the step is evaluated at the momentum half way through it
         double const emid = energy + 0.5*sign*loss(mom,dl);
         double const kmid = emid - mass;
-        if(sign > 0.0 && kmid <= 0.0){
+        if(sign > 0.0 && kmid <= volumeStopKinetic){
           // stops in the first half of the step
-          veff.range = ltot + 0.5*dl*(energy-mass)/std::max(energy-emid,1.0e-12);
+          veff.range = ltot + 0.5*dl*kin/std::max(energy-emid,1.0e-12);
           mom = 0.0;
           break;
         }
         double const pmid = MatEnv::DetMaterial::particleMomentum(emid,mass);
         double const de = loss(pmid,dl);
-        if(sign > 0.0 && energy + de <= mass){
+        if(sign > 0.0 && energy + de <= mass + volumeStopKinetic){
           // stops in the second half of the step
-          veff.range = ltot + dl*(energy-mass)/std::max(-de,1.0e-12);
+          veff.range = ltot + dl*kin/std::max(-de,1.0e-12);
           mom = 0.0;
           break;
         }
-        double const beta = MatEnv::DetMaterial::particleBeta(pmid,mass);
-        double const weight = dl/(beta*beta*pmid*pmid);
+        double const weight = mxing.dmat_.scatterChic2(pmid,dl,mass);
         double const smid = ltot + 0.5*dl; // path from the near end to the step middle
         wsum += weight;
         wlever += weight*smid;
         wlever2 += weight*(smid*smid + dl*dl/12.0);
-        dEvar += mxing.dmat_.ionizationEnergyLossGaussVar(pmid,dl,mass) + mxing.dmat_.radiationEnergyLossVar(pmid,dl,mass);
+        scatsum.add(mxing.dmat_,pmid,dl,mass);
+        double const stepvar = mxing.dmat_.ionizationEnergyLossGaussVar(pmid,dl,mass) + mxing.dmat_.radiationEnergyLossVar(pmid,dl,mass);
         energy += sign*de;
         mom = MatEnv::DetMaterial::particleMomentum(energy,mass);
+        // an energy fluctuation keeps its residual range, so it scales with the loss rate
+        double const dedxend = -loss(mom,1.0);
+        double const ratio = dedx > 0.0 && dedxend > 0.0 ? dedxend/dedx : 1.0;
+        double const ratiomid = de < 0.0 && dedxend > 0.0 ? dedxend*dl/(-de) : 1.0;
+        dEvar = dEvar*ratio*ratio + stepvar*ratiomid*ratiomid;
         ltot += dl;
         lcomp += dl;
         ++veff.nstep;
@@ -135,10 +153,7 @@ namespace KinKal {
     veff.mom = mom;
     veff.dmom = sign*(mom - mom0);
     if(veff.range >= 0.0 || wsum <= 0.0 || mom <= 0.0) return veff;
-    // full-path scattering angle variance at the momentum whose 1/(beta p)^2 = (p^2+m^2)/p^4 is the path average
-    double const invavg = wsum/ltot;
-    double const peff = std::sqrt((1.0 + std::sqrt(1.0 + 4.0*invavg*mass*mass))/(2.0*invavg));
-    for(auto const& mxing : mxings) veff.angvar += mxing.dmat_.scatterAngleVar(peff,std::fabs(mxing.plen_),mass);
+    veff.angvar = scatsum.scatterVar();
     // lever arms to the far end: L - s
     double const fsum = 1.0/wsum;
     double const lever = ltot - wlever*fsum;

@@ -75,10 +75,12 @@ namespace MatEnv {
       // integrating it over sub-steps of a decelerating track gives an unbiased mean. Selected by elossmode==bethemean.
       double ionizationEnergyLossBetheMean(double mom,double pathlen,double mass) const;
       double ionizationEnergyLossRMS(double mom,double pathlen,double mass) const;
-      // Gaussian (Bohr) ionization energy-loss variance xi Tmax (1 - beta^2/2) (PDG RPP eq. 34.9): the straggling of a thick absorber,
-      // where the loss distribution tends to a Gaussian; additive in path length like ionizationEnergyLossBetheMean
+      // Bohr ionization energy-loss variance xi Tmax (1 - beta^2/2), the second moment of the knock-on electron spectrum (PDG RPP eq. 34.9),
+      // additive in path length like ionizationEnergyLossBetheMean.  It is the variance of the loss, not the width of its core: the
+      // distribution keeps a tail even in thick absorbers, so its central 68% is narrower.  Tmax is that of a heavy particle (maxEnergyTransfer)
       double ionizationEnergyLossGaussVar(double mom,double pathlen,double mass) const;
-      // maximum kinetic energy transferable to a free electron in a single collision (PDG RPP eq. 34.4)
+      // maximum kinetic energy transferable to a free electron in a single collision by a heavy particle (PDG RPP eq. 34.4); for an electron
+      // the largest transfer is half its kinetic energy, which this doesn't describe
       static double maxEnergyTransfer(double mom,double mass);
       double ionizationEnergyLossVar(double mom,double pathlen,double mass) const {
         double elrms = ionizationEnergyLossRMS(mom,pathlen,mass);
@@ -141,6 +143,7 @@ namespace MatEnv {
       double xiBeta2(double beta2, double pathlen) const { return _dgev*_za*_density*fabs(pathlen)/beta2; } // Landau xi given beta^2
       double mpvLoss(IonizationKinematics const& ik) const; // most probable loss (negative)
       double betheMeanLoss(IonizationKinematics const& ik, double mass) const; // unrestricted Bethe-Bloch mean loss (negative)
+      static double maxEnergyTransfer(double bg2, double gamma, double mass); // maxEnergyTransfer from (beta gamma)^2 and gamma
       //
       //  Constants used in material calculations
       //
