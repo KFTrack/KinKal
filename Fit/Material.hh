@@ -115,10 +115,8 @@ namespace KinKal {
     auto bnom = ktrajptr->bnom();
     // change in momentum due to the associated element Xing
     SVEC3 dmom;
-    SMAT dmomvar;
-    exingptr_->momentumChange(dmom,dmomvar);
-    // expand these to the full particle state, with null position and cross-covariance
-    DMAT dstatevar; dstatevar.Place_at(dmomvar,3,3); // lower right corner for momentum
+    DMAT dstatevar;
+    exingptr_->stateChange(tdir,dmom,dstatevar);
     auto psvar = pstate.stateCovariance() + dstatevar;
     SVEC6 dstate; dstate.Place_at(dmom,3);
     // update the pstate accordingly. momentum vector change depends on the time direction, but not the covariance

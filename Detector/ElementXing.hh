@@ -10,6 +10,9 @@
 #include "KinKal/Detector/LamellarMaterialScale.hh"
 #include "KinKal/Trajectory/ParticleTrajectory.hh"
 #include "KinKal/Fit/MetaIterConfig.hh"
+#include "KinKal/General/TimeDir.hh"
+#include "KinKal/General/Vectors.hh"
+#include "KinKal/General/Parameters.hh"
 #include <vector>
 #include <array>
 #include <ostream>
@@ -43,6 +46,8 @@ namespace KinKal {
       void materialEffects(double& dmom, double& paramomvar, double& perpmomvar) const;
       // sum radiation fraction
       double radiationFraction() const;
+      // momentum change going forwards in time and particle-state covariance increase from extrapolating through this element, in global Cartesian basis; thin by default
+      virtual void stateChange(TimeDir tdir, SVEC3& dmom, DMAT& dstatevar) const;
       // scale factors applied to the ionization energy loss, its variance, and the scattering variance in materialEffects
       LamellarMaterialScale const& materialScale() const { return mscale_; }
     protected:
@@ -90,6 +95,14 @@ namespace KinKal {
     }
     // return covariance in global Cartesian coordinates
     dmomvar = ROOT::Math::Similarity(dmdxyz,mmvar);
+  }
+
+  template <class KTRAJ> void ElementXing<KTRAJ>::stateChange(TimeDir, SVEC3& dmom, DMAT& dstatevar) const {
+    SMAT dmomvar;
+    momentumChange(dmom,dmomvar);
+    // expand to the full particle state, with null position and cross-covariance
+    dstatevar = DMAT();
+    dstatevar.Place_at(dmomvar,3,3); // lower right corner for momentum
   }
 
   template <class KTRAJ> Parameters ElementXing<KTRAJ>::parameterChange(double varscale) const {

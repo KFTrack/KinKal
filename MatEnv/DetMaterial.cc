@@ -170,8 +170,7 @@ namespace MatEnv {
   //shell correction (the same terms the MPV uses). Unlike the MPV this is additive in path
   //length, so integrating it over sub-steps of a decelerating track yields an unbiased mean.
   double DetMaterial::betheMeanLoss(IonizationKinematics const& ik, double mass) const {
-    // maximum kinetic energy transferable to a free electron in a single collision (PDG RPP eq. 34.4)
-    double Tmax  = 2.*e_mass_*ik.bg2_ / (1. + 2.*ik.gamma_*e_mass_/mass + (e_mass_/mass)*(e_mass_/mass)) ;
+    double Tmax = maxEnergyTransfer(ik.bg2_,ik.gamma_,mass);
     double meanloss = log(2.*e_mass_*ik.bg2_/_eexc) + log(Tmax/_eexc) - 2.*ik.beta2_ - ik.delta_ - 2.*ik.sh_ ;
     meanloss *= -ik.xi_ ; // sign convention: energy loss is returned as a NEGATIVE energy change
     return meanloss;
@@ -206,6 +205,22 @@ namespace MatEnv {
     if(mom>0.0)
       return betheMeanLoss(ionizationKinematics(mom,pathlen,mass),mass);
     else
+      return 0.0;
+  }
+
+  double DetMaterial::maxEnergyTransfer(double mom, double mass) {
+    return maxEnergyTransfer(pow(particleBetaGamma(mom,mass),2),particleGamma(mom,mass),mass);
+  }
+
+  double DetMaterial::maxEnergyTransfer(double bg2, double gamma, double mass) {
+    return 2.*e_mass_*bg2 / (1. + 2.*gamma*e_mass_/mass + (e_mass_/mass)*(e_mass_/mass));
+  }
+
+  double DetMaterial::ionizationEnergyLossGaussVar(double mom, double pathlen, double mass) const {
+    if(mom>0.0){
+      auto ik = ionizationKinematics(mom,pathlen,mass);
+      return ik.xi_*maxEnergyTransfer(mom,mass)*(1.0 - 0.5*ik.beta2_);
+    } else
       return 0.0;
   }
 
