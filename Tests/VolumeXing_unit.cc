@@ -108,6 +108,26 @@ int main() {
         p = MatEnv::DetMaterial::particleMomentum(energy,mass);
       }
       require(close(fwd.mom,p,1.0e-4),"integrated momentum differs from the fine-step integration");
+      // the straggling is the fine-step sum of the step variances, each scaled by the squared ratio of the far-end and step loss rates;
+      // at 600 MeV/c the loss rate rises by ~40% through the volume, so the scaling matters
+      for(double pin : {mom,600.0}){
+        auto sref = muon(pin);
+        VolumeTestXing sxing(sref,*concrete,path,0.0);
+        double const svar = sxing.volumeEffects(TimeDir::forwards).paramomvar;
+        double senergy = sref->energy(), dEvar(0.0);
+        for(unsigned istep = 0; istep < nfine; ++istep){
+          double const dl = path/nfine;
+          double const pstart = MatEnv::DetMaterial::particleMomentum(senergy,mass);
+          double const pmid = MatEnv::DetMaterial::particleMomentum(senergy + 0.5*concrete->ionizationEnergyLossBetheMean(pstart,dl,mass),mass);
+          double const dedx = -concrete->ionizationEnergyLossBetheMean(pmid,1.0,mass);
+          dEvar += concrete->ionizationEnergyLossGaussVar(pmid,dl,mass)/(dedx*dedx);
+          senergy += concrete->ionizationEnergyLossBetheMean(pmid,dl,mass);
+        }
+        double const pfar = MatEnv::DetMaterial::particleMomentum(senergy,mass);
+        double const dedxfar = -concrete->ionizationEnergyLossBetheMean(pfar,1.0,mass);
+        double const fvar = dEvar*dedxfar*dedxfar*(senergy/pfar)*(senergy/pfar);
+        require(close(svar,fvar,2.0e-3),"straggling variance " + std::to_string(svar) + " at " + std::to_string(pin) + " MeV/c differs from the fine-step sum " + std::to_string(fvar));
+      }
       require(fwd.nstep < 30,"1 GeV/c muon takes " + std::to_string(fwd.nstep) + " steps");
       for(auto const& veff : {fwd,bwd})
         require(veff.posvar*veff.angvar >= veff.posangcov*veff.posangcov,"displacement-angle correlation exceeds 1");

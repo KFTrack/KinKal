@@ -37,9 +37,11 @@ namespace KinKal {
       VolumeEffects volumeEffects(TimeDir tdir) const;
       // Integrate the volume path in midpoint steps, each losing at most volumeStepEnergyFrac of the kinetic energy at the step start, but at
       // least volumeStepRadFrac radiation lengths long, with at least volumeMinSteps steps per material component.  The Bethe-Bloch mean energy
-      // loss changes the momentum (lost going forwards in time, gained going backwards); the particle stops when its kinetic energy falls to
-      // volumeStopKinetic.  The Bohr straggling variance of each step is added to that carried from earlier steps, which is scaled by the
-      // squared ratio of the loss rates after and before the step (a fluctuation keeps its residual range).  The scattering is the Lynch-Dahl
+      // loss changes the momentum (lost going forwards in time, gained going backwards); the particle stops when its beta*gamma falls to
+      // volumeStopBetaGamma.  The Bohr straggling variance of each step is added to that carried from earlier steps, which is scaled by the
+      // squared ratio of the loss rates after and before the step (a fluctuation keeps its residual range).  That scaling grows without bound
+      // near the end of the range, so it stops once the momentum spread reaches volumeStragglingMaxFrac of the momentum: particles slowed
+      // further stop in the volume, and the spread of those that get out stays near that value.  The scattering is the Lynch-Dahl
       // Gaussian variance of the whole path, from the mixture rule over the steps (MatEnv::MaterialSum), and the steps' characteristic angles
       // chi_c^2 weight the displacement moments at the far end.  The integral covers the whole volume, so the LamellarMaterialScale (a
       // correction for thin layers) doesn't apply
@@ -51,7 +53,8 @@ namespace KinKal {
       static constexpr double volumeStepRadFrac = 0.05; // minimum radiation fraction of an integration step
       static constexpr unsigned volumeMinSteps = 4; // minimum integration steps per material component
       static constexpr unsigned volumeMaxSteps = 1000; // maximum integration steps
-      static constexpr double volumeStopKinetic = 0.1; // kinetic energy (MeV) at which the particle is taken to stop; the Bethe-Bloch loss is invalid far below it
+      static constexpr double volumeStopBetaGamma = 0.05; // beta*gamma at which the particle is taken to stop; the Bethe-Bloch mean turns into a gain below beta*gamma ~0.04 in tungsten
+      static constexpr double volumeStragglingMaxFrac = 0.25; // momentum spread, as a fraction of the momentum, beyond which the carried straggling is not amplified
     private:
       using MatPath = std::pair<MatEnv::DetMaterial const*,double>;
       struct VolumeCache { bool valid_ = false; TimeDir tdir_ = TimeDir::forwards; double mom_ = 0.0; double mass_ = 0.0; std::vector<MatPath> mats_; VolumeEffects veff_; };
@@ -86,6 +89,7 @@ namespace KinKal {
     double mom = mom0;
     veff.mom = mom0;
     if(mom <= 0.0) return veff;
+    double const kstop = mass*(std::sqrt(1.0 + volumeStopBetaGamma*volumeStopBetaGamma) - 1.0); // kinetic energy at which the particle stops
     double ltot(0.0), wsum(0.0), wlever(0.0), wlever2(0.0), dEvar(0.0);
     MatEnv::MaterialSum scatsum; // Lynch-Dahl mixture of the steps
     // steps run along the extrapolation direction: going backwards the material components are crossed in reverse order
@@ -101,7 +105,7 @@ namespace KinKal {
       double lcomp(0.0); // path covered in this component
       while(true){
         double const kin = energy - mass;
-        if(sign > 0.0 && kin <= volumeStopKinetic){
+        if(sign > 0.0 && kin <= kstop){
           // stopped at the end of the previous step
           veff.range = ltot;
           mom = 0.0;
@@ -115,7 +119,7 @@ namespace KinKal {
         // midpoint rule: the loss over the step is evaluated at the momentum half way through it
         double const emid = energy + 0.5*sign*loss(mom,dl);
         double const kmid = emid - mass;
-        if(sign > 0.0 && kmid <= volumeStopKinetic){
+        if(sign > 0.0 && kmid <= kstop){
           // stops in the first half of the step
           veff.range = ltot + 0.5*dl*kin/std::max(energy-emid,1.0e-12);
           mom = 0.0;
@@ -123,7 +127,7 @@ namespace KinKal {
         }
         double const pmid = MatEnv::DetMaterial::particleMomentum(emid,mass);
         double const de = loss(pmid,dl);
-        if(sign > 0.0 && energy + de <= mass + volumeStopKinetic){
+        if(sign > 0.0 && energy + de <= mass + kstop){
           // stops in the second half of the step
           veff.range = ltot + dl*kin/std::max(-de,1.0e-12);
           mom = 0.0;
@@ -136,13 +140,17 @@ namespace KinKal {
         wlever2 += weight*(smid*smid + dl*dl/12.0);
         scatsum.add(mxing.dmat_,pmid,dl,mass);
         double const stepvar = mxing.dmat_.ionizationEnergyLossGaussVar(pmid,dl,mass) + mxing.dmat_.radiationEnergyLossVar(pmid,dl,mass);
+        double const estart = energy, pstart = mom;
         energy += sign*de;
         mom = MatEnv::DetMaterial::particleMomentum(energy,mass);
         // an energy fluctuation keeps its residual range, so it scales with the loss rate
         double const dedxend = -loss(mom,1.0);
         double const ratio = dedx > 0.0 && dedxend > 0.0 ? dedxend/dedx : 1.0;
         double const ratiomid = de < 0.0 && dedxend > 0.0 ? dedxend*dl/(-de) : 1.0;
-        dEvar = dEvar*ratio*ratio + stepvar*ratiomid*ratiomid;
+        // the carried variance is not amplified past a momentum spread of volumeStragglingMaxFrac*mom, nor reduced below its momentum spread at the step start
+        double const emax = volumeStragglingMaxFrac*mom*mom/energy; // energy spread for that momentum spread
+        double const vscale = (estart*mom)/(pstart*energy); // energy spread at the step end for the same momentum spread as at the start
+        dEvar = std::min(dEvar*ratio*ratio,std::max(dEvar*vscale*vscale,emax*emax)) + stepvar*ratiomid*ratiomid;
         ltot += dl;
         lcomp += dl;
         ++veff.nstep;
